@@ -9,17 +9,17 @@ This document provides a comprehensive inventory of all functional capabilities,
 
 | 功能模块 / Module | 中文功能描述 / Chinese Description | 英文功能描述 / English Description | 状态 / Status |
 | :--- | :--- | :--- | :---: |
-| **拖拽投放区 / Drop Zone** | 支持将单个或多个点云文件直接拖入主窗口，具备悬停高亮动画反馈 | Accepts single or multiple point cloud files with responsive hover animations | ✅ 已实现 / Ready |
+| **拖拽投放区 / Drop Zone** | 支持拖入 `.las` / `.laz` 文件（当前一次处理首个文件，多文件时给出提示），具备 Fluent 2 悬停与格式校验反馈 | Accepts `.las` / `.laz` drag-and-drop (processes first file with notice on multi-file drops), with Fluent 2 hover and validation feedback | ✅ 已实现 / Ready |
 | **就地转换 / In-Place Output** | 自动在输入文件同级目录下创建 `<文件名>_potree` 文件夹并生成切片 | Generates `<stem>_potree` directory beside the source file automatically | ✅ 已实现 / Ready |
 | **Potree 2.x 输出** | 输出标准 `metadata.json`、`octree.bin` 与 `hierarchy.bin`，兼容 `potree-core` | Outputs standard `metadata.json`, `octree.bin`, and `hierarchy.bin` for `potree-core` | ✅ 已实现 / Ready |
-| **双语即时切换 / i18n Toggle** | 顶部右上角一键切换简体中文与英文，无需重启应用，所有文本实时刷新 | Real-time toggle between Simplified Chinese and English without app restart | ✅ 已实现 / Ready |
+| **双语与主题切换 / i18n & Theme Toggle** | 顶部右上角一键切换简体中文/英文与 Fluent 2 浅色/深色主题（默认跟随系统），无需重启且保留当前任务状态 | Real-time Simplified Chinese/English and Fluent 2 Light/Dark toggle (follows Windows preference) without restart or losing task state | ✅ 已实现 / Ready |
 | **BIM-Scope 查看对接** | 启动内置微型 CORS & HTTP Range 文件服务，一键调起浏览器加载查看 | Spins up local CORS & Range file server and opens BIM-Scope web viewer | ✅ 已实现 / Ready |
 | **后台多线程并发 / Async Threading** | 采用 `QThread` 封装子进程调用，转换过程中 GUI 界面保持 100% 顺滑响应 | Subprocess wrapped in `QThread`; GUI remains 100% responsive without UI freezing | ✅ 已实现 / Ready |
 | **实时进度与日志 / Progress & Logs** | 实时估算解析转换进度百分比，提供控制台日志窗口与一键清空功能 | Streams percentage progress and detailed PotreeConverter console logs | ✅ 已实现 / Ready |
 | **任务取消 / Cancel Support** | 随时安全中止正在执行的底层转换子进程 | Safely terminates underlying PotreeConverter subprocess on demand | ✅ 已实现 / Ready |
 | **无头 CLI 模式 / Headless CLI** | 完整的命令行接口，支持脚本批量转换与自动化流水线集成 | Full CLI interface for automation scripts and batch point cloud processing | ✅ 已实现 / Ready |
-| **依赖自检自下 / Auto-Dependency** | 启动时自动检查并在初次缺失时自动下载 PotreeConverter 官方二进制包 | Automatically detects and downloads PotreeConverter 2.1.5 binary on demand | ✅ 已实现 / Ready |
-| **单文件打包 / Standalone Packaging** | 包含 PyInstaller 打包脚本，可一键输出脱离 Python 环境的独立绿色软件 | Includes PyInstaller build script for creating a self-contained Windows executable | ✅ 已实现 / Ready |
+| **依赖自检自下 / Auto-Dependency** | 首次执行转换且本地缺失引擎时自动下载 PotreeConverter 2.1.5 并执行 SHA-256 校验（打包态写入 `%LOCALAPPDATA%\Las2Web\bin\`） | Automatically downloads and SHA-256-verifies PotreeConverter 2.1.5 on first conversion if missing (uses `%LOCALAPPDATA%\Las2Web\bin\` when frozen) | ✅ 已实现 / Ready |
+| **日志与诊断 / Rotating Logs** | 本地滚动日志文件（`%LOCALAPPDATA%\Las2Web\logs\las2web.log`）、全局异常钩子与 HTTP 错误请求记录 | Local rotating log file (`%LOCALAPPDATA%\Las2Web\logs\las2web.log`), global exception hook, and error-only HTTP logging | ✅ 已实现 / Ready |
 | **全隔离构建 / Isolated Temp Build** | 100% 在系统临时目录（`%TEMP%`）执行打包与临时缓存，杜绝 Google Drive 云盘同步锁死 | 100% isolated PyInstaller build execution in `%TEMP%`, completely immune to Google Drive sync locks | ✅ 已实现 / Ready |
 | **零客户机依赖 / Zero Client Dependency** | 内置集成 Visual C++ 2015-2022 核心运行库，全新 Windows 客户机无需额外安装任何运行库 | Bundles all VC++ 2015-2022 runtimes; clients require zero additional runtime installations | ✅ 已实现 / Ready |
 | **高程地形图标 / Terrain Icon** | 专属点云高程配色（紫红至翠绿渐变）起伏地形 3D 图标，内嵌至可执行文件与窗口 | Custom 3D elevation terrain point cloud icon (magenta-to-green ramp) embedded into exe & window | ✅ 已实现 / Ready |

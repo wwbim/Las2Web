@@ -1,75 +1,205 @@
 """
 Automated GitHub Release Publisher for Las2Web.
-Reads GitHub OAuth token from Windows Credential Manager,
-creates or updates GitHub Release, and uploads Deliverables/Las2Web_win64.zip.
+Reads GitHub token from GH_TOKEN/GITHUB_TOKEN or Windows Credential Manager,
+creates or updates GitHub Release, and safely replaces Deliverables/Las2Web_win64.zip
+along with its SHA-256 checksum sidecar.
 """
 
-import sys
-import json
+import argparse
 import ctypes
-import urllib.request
+import hashlib
+import json
+import os
+import re
+import sys
 import urllib.error
-from pathlib import Path
+import urllib.request
 from ctypes import wintypes
+from pathlib import Path
 
-advapi32 = ctypes.windll.advapi32
+API_TIMEOUT_SECONDS = 60
+UPLOAD_TIMEOUT_SECONDS = 300
+REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+TAG_PATTERN = re.compile(r"^v[0-9A-Za-z._-]+$")
+ASSET_NAME = "Las2Web_win64.zip"
+TEMP_ASSET_NAME = "Las2Web_win64.zip.new"
+CHECKSUM_ASSET_NAME = "Las2Web_win64.zip.sha256"
+
 
 class CREDENTIAL(ctypes.Structure):
     _fields_ = [
-        ('Flags', wintypes.DWORD),
-        ('Type', wintypes.DWORD),
-        ('TargetName', wintypes.LPWSTR),
-        ('Comment', wintypes.LPWSTR),
-        ('LastWritten', wintypes.FILETIME),
-        ('CredentialBlobSize', wintypes.DWORD),
-        ('CredentialBlob', ctypes.POINTER(ctypes.c_byte)),
-        ('Persist', wintypes.DWORD),
-        ('AttributeCount', wintypes.DWORD),
-        ('Attributes', ctypes.c_void_p),
-        ('TargetAlias', wintypes.LPWSTR),
-        ('UserName', wintypes.LPWSTR),
+        ("Flags", wintypes.DWORD),
+        ("Type", wintypes.DWORD),
+        ("TargetName", wintypes.LPWSTR),
+        ("Comment", wintypes.LPWSTR),
+        ("LastWritten", wintypes.FILETIME),
+        ("CredentialBlobSize", wintypes.DWORD),
+        ("CredentialBlob", ctypes.POINTER(ctypes.c_byte)),
+        ("Persist", wintypes.DWORD),
+        ("AttributeCount", wintypes.DWORD),
+        ("Attributes", ctypes.c_void_p),
+        ("TargetAlias", wintypes.LPWSTR),
+        ("UserName", wintypes.LPWSTR),
     ]
 
-def get_github_token() -> str:
-    pcred = ctypes.POINTER(CREDENTIAL)()
-    res = advapi32.CredReadW('git:https://github.com', 1, 0, ctypes.byref(pcred))
-    if not res:
-        raise RuntimeError('Could not read GitHub credential from Windows Credential Manager')
-    cred = pcred.contents
-    blob = bytes(ctypes.string_at(cred.CredentialBlob, cred.CredentialBlobSize))
+
+def decode_credential_blob(blob: bytes) -> str:
+    """Decode GCM credential blob preferring UTF-8 to avoid garbling even-length ASCII tokens."""
+    if not blob:
+        return ""
+    if b"\x00" not in blob:
+        try:
+            return blob.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            pass
     try:
-        token = blob.decode('utf-16-le')
-    except Exception:
-        token = blob.decode('utf-8', errors='ignore')
-    advapi32.CredFree(pcred)
-    return token.strip()
+        return blob.decode("utf-16-le").strip()
+    except UnicodeDecodeError:
+        return blob.decode("utf-8", errors="ignore").strip()
 
 
-def publish_release(tag: str = 'v1.2611061940', repo: str = 'wwbim/Las2Web'):
+def get_github_token() -> str:
+    """Get GitHub token from environment or Windows Credential Manager."""
+    for env_key in ("GH_TOKEN", "GITHUB_TOKEN"):
+        token = os.environ.get(env_key, "").strip()
+        if token:
+            return token
+
+    if sys.platform != "win32":
+        raise RuntimeError("Set GH_TOKEN or GITHUB_TOKEN environment variable on non-Windows hosts.")
+
+    advapi32 = ctypes.windll.advapi32
+    advapi32.CredReadW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.POINTER(CREDENTIAL)),
+    ]
+    advapi32.CredReadW.restype = wintypes.BOOL
+    advapi32.CredFree.argtypes = [ctypes.c_void_p]
+    advapi32.CredFree.restype = None
+
+    pcred = ctypes.POINTER(CREDENTIAL)()
+    res = advapi32.CredReadW("git:https://github.com", 1, 0, ctypes.byref(pcred))
+    if not res:
+        raise RuntimeError("Could not read GitHub credential from Windows Credential Manager")
+
+    try:
+        cred = pcred.contents
+        blob = bytes(ctypes.string_at(cred.CredentialBlob, cred.CredentialBlobSize))
+        token = decode_credential_blob(blob)
+    finally:
+        advapi32.CredFree(pcred)
+
+    if not token:
+        raise RuntimeError("GitHub credential token is empty.")
+    return token
+
+
+def compute_sha256(file_path: Path) -> str:
+    """Compute SHA-256 hex digest of a file using streaming reads."""
+    hasher = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(64 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest().lower()
+
+
+def validate_inputs(tag: str, repo: str) -> None:
+    if not REPO_PATTERN.fullmatch(repo):
+        raise ValueError(f"Invalid repository identifier (expected owner/name): {repo}")
+    if not TAG_PATTERN.fullmatch(tag):
+        raise ValueError(f"Invalid release tag format (expected v*): {tag}")
+
+
+def _upload_file_asset(upload_base: str, name: str, file_path: Path, content_type: str, token: str) -> dict:
+    size = file_path.stat().st_size
+    upload_url = f"{upload_base}?name={name}"
+    up_headers = {
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "Las2Web-Publisher",
+        "Content-Type": content_type,
+        "Content-Length": str(size),
+    }
+    with open(file_path, "rb") as f:
+        up_req = urllib.request.Request(upload_url, data=f, headers=up_headers, method="POST")
+        with urllib.request.urlopen(up_req, timeout=UPLOAD_TIMEOUT_SECONDS) as resp:
+            if resp.status not in (200, 201):
+                raise RuntimeError(f"Unexpected upload status {resp.status} for {name}")
+            return json.loads(resp.read().decode("utf-8"))
+
+
+def _upload_bytes_asset(upload_base: str, name: str, payload: bytes, content_type: str, token: str) -> dict:
+    upload_url = f"{upload_base}?name={name}"
+    up_headers = {
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "Las2Web-Publisher",
+        "Content-Type": content_type,
+        "Content-Length": str(len(payload)),
+    }
+    up_req = urllib.request.Request(upload_url, data=payload, headers=up_headers, method="POST")
+    with urllib.request.urlopen(up_req, timeout=API_TIMEOUT_SECONDS) as resp:
+        if resp.status not in (200, 201):
+            raise RuntimeError(f"Unexpected upload status {resp.status} for {name}")
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _rename_asset(asset_url: str, new_name: str, headers: dict[str, str]) -> dict:
+    payload = json.dumps({"name": new_name}).encode("utf-8")
+    req = urllib.request.Request(
+        asset_url,
+        data=payload,
+        headers={**headers, "Content-Type": "application/json"},
+        method="PATCH",
+    )
+    with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _delete_asset(asset_url: str, headers: dict[str, str]) -> None:
+    del_req = urllib.request.Request(asset_url, headers=headers, method="DELETE")
+    with urllib.request.urlopen(del_req, timeout=API_TIMEOUT_SECONDS):
+        pass
+
+
+def publish_release(tag: str = "v1.2612290148", repo: str = "wwbim/Las2Web", dry_run: bool = False):
+    validate_inputs(tag, repo)
+
     base_dir = Path(__file__).resolve().parent.parent
-    zip_path = base_dir / 'Deliverables' / 'Las2Web_win64.zip'
+    zip_path = base_dir / "Deliverables" / ASSET_NAME
 
     if not zip_path.is_file():
         print(f"Error: Release asset not found at {zip_path}", file=sys.stderr)
         sys.exit(1)
 
-    zip_size_mb = zip_path.stat().st_size / (1024 * 1024)
-    print(f"Target asset: {zip_path.name} ({zip_size_mb:.2f} MB)")
+    zip_size = zip_path.stat().st_size
+    zip_size_mb = zip_size / (1024 * 1024)
+    sha256_hex = compute_sha256(zip_path)
+    checksum_content = f"{sha256_hex}  {ASSET_NAME}\n".encode("utf-8")
+
+    print(f"Repository:   {repo}")
+    print(f"Release tag:  {tag}")
+    print(f"Target asset: {zip_path.name} ({zip_size_mb:.2f} MB, {zip_size} bytes)")
+    print(f"SHA-256:      {sha256_hex}")
+
+    if dry_run:
+        print("[DRY-RUN] Validation complete. No GitHub API requests were sent.")
+        return
 
     token = get_github_token()
     headers = {
-        'Authorization': f'Bearer {token}',
-        'User-Agent': 'Las2Web-Publisher',
-        'Accept': 'application/vnd.github+json',
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "Las2Web-Publisher",
+        "Accept": "application/vnd.github+json",
     }
 
     # 1. Check or create release
-    rel_url = f'https://api.github.com/repos/{repo}/releases/tags/{tag}'
+    rel_url = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
     rel_data = None
     try:
         req = urllib.request.Request(rel_url, headers=headers)
-        with urllib.request.urlopen(req) as resp:
-            rel_data = json.loads(resp.read().decode())
+        with urllib.request.urlopen(req, timeout=API_TIMEOUT_SECONDS) as resp:
+            rel_data = json.loads(resp.read().decode("utf-8"))
             print(f"Found existing release (ID: {rel_data['id']})")
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -79,64 +209,76 @@ def publish_release(tag: str = 'v1.2611061940', repo: str = 'wwbim/Las2Web'):
 
     if not rel_data:
         body_text = (
-            "## Las2Web Standalone Point Cloud Converter ☁️\n\n"
-            "### 🌟 核心特色 / Key Highlights\n"
-            "- **即拖即转 / Instant Drag-and-Drop**: 直接拖入 `.las` 或 `.laz` 点云文件，松开鼠标立即在同级目录完成就地转换。\n"
-            "- **Potree 2.x 规范输出**: 生成标准 `metadata.json`、`octree.bin`、`hierarchy.bin`，原生适配 `potree-core` 与 WebGL 流式渲染。\n"
-            "- **客户机 100% 零依赖**: 绿色免安装，随包内置 Python 运行时、PyQt6 及完整 Visual C++ 2015-2022 运行库，任何全新 Windows 电脑解压即用。\n"
-            "- **BIM-Scope 3D 查看器无缝对接**: 转换完成后提供微型本地 CORS & Range 静态服务，一键调起浏览器在 [BIM-Scope](https://wwbim.github.io/BIM-Scope/) 中查看 3D 点云。\n"
-            "- **中英双语一键切换**: 顶部提供 `中 / EN` 按钮，界面文字与状态提示无需重启即时刷新。\n\n"
-            "### 📦 运行说明 / Quick Start\n"
-            "1. 下载下方 `Las2Web_win64.zip` 并解压到任意文件夹；\n"
-            "2. 双击运行 `Las2Web.exe`（无需安装任何 Python 或 VC++ 运行库）；\n"
-            "3. 直接拖入点云文件即可自动完成切片转换！"
+            "## Las2Web Standalone Point Cloud Converter\n\n"
+            "### Key Highlights\n"
+            "- **Instant Drag-and-Drop**: Drop `.las` or `.laz` point cloud files to convert in place.\n"
+            "- **Potree 2.x Output**: Emits `metadata.json`, `octree.bin`, `hierarchy.bin` for `potree-core` and WebGL.\n"
+            "- **Zero Client Dependency**: Bundles Python, PyQt6, PotreeConverter, and VC++ 2015-2022 runtimes.\n"
+            "- **BIM-Scope Viewer Integration**: Local CORS & HTTP Range server launches BIM-Scope in browser.\n"
+            "- **License**: GNU GPL v3.0 (see `LICENSE` and `THIRD_PARTY_NOTICES.md`).\n\n"
+            f"### SHA-256\n`{sha256_hex}  {ASSET_NAME}`\n"
         )
         payload = json.dumps({
-            'tag_name': tag,
-            'name': f'Las2Web {tag} - Standalone Portable (Win64)',
-            'body': body_text,
-            'draft': False,
-            'prerelease': False,
-        }).encode('utf-8')
+            "tag_name": tag,
+            "name": f"Las2Web {tag} - Standalone Portable (Win64)",
+            "body": body_text,
+            "draft": False,
+            "prerelease": False,
+        }).encode("utf-8")
         post_req = urllib.request.Request(
-            f'https://api.github.com/repos/{repo}/releases',
+            f"https://api.github.com/repos/{repo}/releases",
             data=payload,
-            headers={**headers, 'Content-Type': 'application/json'},
+            headers={**headers, "Content-Type": "application/json"},
+            method="POST",
         )
-        with urllib.request.urlopen(post_req) as resp:
-            rel_data = json.loads(resp.read().decode())
+        with urllib.request.urlopen(post_req, timeout=API_TIMEOUT_SECONDS) as resp:
+            rel_data = json.loads(resp.read().decode("utf-8"))
             print(f"Created release (ID: {rel_data['id']})")
 
-    # 2. Delete existing asset if needed
-    for a in rel_data.get('assets', []):
-        if a['name'] == 'Las2Web_win64.zip':
+    upload_base = rel_data["upload_url"].split("{")[0]
+    existing_assets = rel_data.get("assets", [])
+
+    # 2. Clean any leftover staging asset name from an interrupted prior run
+    for a in existing_assets:
+        if a["name"] == TEMP_ASSET_NAME:
+            print(f"Removing leftover staging asset {TEMP_ASSET_NAME}...")
+            _delete_asset(a["url"], headers)
+
+    # 3. Upload new ZIP under staging name BEFORE removing old production asset
+    print(f"Uploading {zip_path.name} ({zip_size_mb:.2f} MB) as {TEMP_ASSET_NAME}...")
+    new_asset = _upload_file_asset(upload_base, TEMP_ASSET_NAME, zip_path, "application/zip", token)
+    if new_asset.get("size") != zip_size:
+        raise RuntimeError(
+            f"Uploaded asset size mismatch: local={zip_size}, remote={new_asset.get('size')}"
+        )
+
+    # 4. Remove old asset(s), then rename staging asset into place
+    for a in existing_assets:
+        if a["name"] == ASSET_NAME:
             print(f"Deleting older asset {a['name']}...")
-            del_req = urllib.request.Request(a['url'], headers=headers, method='DELETE')
-            with urllib.request.urlopen(del_req):
-                print("Old asset removed.")
+            _delete_asset(a["url"], headers)
 
-    # 3. Upload asset
-    upload_base = rel_data['upload_url'].split('{')[0]
-    upload_url = f'{upload_base}?name=Las2Web_win64.zip'
+    final_asset = _rename_asset(new_asset["url"], ASSET_NAME, headers)
 
-    print(f"Uploading {zip_path.name} ({zip_size_mb:.2f} MB)...")
-    with open(zip_path, 'rb') as f:
-        data = f.read()
+    # 5. Upload SHA-256 sidecar asset
+    for a in existing_assets:
+        if a["name"] == CHECKSUM_ASSET_NAME:
+            _delete_asset(a["url"], headers)
+    _upload_bytes_asset(upload_base, CHECKSUM_ASSET_NAME, checksum_content, "text/plain; charset=utf-8", token)
 
-    up_headers = {
-        'Authorization': f'Bearer {token}',
-        'User-Agent': 'Las2Web-Publisher',
-        'Content-Type': 'application/zip',
-        'Content-Length': str(len(data)),
-    }
-    up_req = urllib.request.Request(upload_url, data=data, headers=up_headers)
-    with urllib.request.urlopen(up_req) as resp:
-        asset_info = json.loads(resp.read().decode())
-        print("Upload SUCCESS!")
-        print("Download URL:", asset_info.get('browser_download_url'))
-        print("Release URL: ", rel_data.get('html_url'))
+    print("Upload SUCCESS!")
+    print("Download URL:", final_asset.get("browser_download_url"))
+    print("Release URL: ", rel_data.get("html_url"))
 
 
-if __name__ == '__main__':
-    tag = sys.argv[1] if len(sys.argv) > 1 else 'v1.2611061940'
-    publish_release(tag)
+def main():
+    parser = argparse.ArgumentParser(description="Publish Las2Web portable package to GitHub Releases.")
+    parser.add_argument("tag", nargs="?", default="v1.2612290148", help="Release tag (e.g. v1.2612290148)")
+    parser.add_argument("--repo", default="wwbim/Las2Web", help="GitHub repository (owner/name)")
+    parser.add_argument("--dry-run", action="store_true", help="Validate inputs and checksum without calling API")
+    args = parser.parse_args()
+    publish_release(tag=args.tag, repo=args.repo, dry_run=args.dry_run)
+
+
+if __name__ == "__main__":
+    main()

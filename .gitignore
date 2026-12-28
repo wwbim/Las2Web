@@ -54,3 +54,6 @@ scratch/
 
 # IMPORTANT: AI Handover document is strictly local and must NEVER be published to GitHub
 AI_HANDOVER.md
+
+# Local multi-dimensional self-audit reports
+docs/audit/

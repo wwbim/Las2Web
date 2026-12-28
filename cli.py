@@ -13,7 +13,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.core.converter import ConversionTask, is_supported_file
-from src.core.server import open_in_bim_scope
+from src.core.server import open_in_bim_scope, stop_pointcloud_server
 
 
 def main():
@@ -80,8 +80,11 @@ def main():
         print(f"[{percent:3d}%] {message}")
 
     def on_log(line: str):
-        # Only print significant lines to keep CLI output clean
-        if any(k in line for k in ("Indexed", "Chunking", "closing", "duration", "total points")):
+        # Print significant progress milestones and always surface errors/warnings/info
+        lower = line.lower()
+        if any(k in lower for k in ("error", "fail", "warn", "[info]")):
+            print(f"  {line}", file=sys.stderr)
+        elif any(k in line for k in ("Indexed", "Chunking", "closing", "duration", "total points")):
             print(f"  {line}")
 
     result = task.run(on_progress=on_progress, on_log=on_log)
@@ -100,7 +103,10 @@ def main():
                 while True:
                     time.sleep(1)
             except KeyboardInterrupt:
-                print("\nServer stopped.")
+                print("\nStopping preview server...")
+            finally:
+                stop_pointcloud_server()
+                print("Server stopped.")
     else:
         print(f"Conversion Failed: {result.get('error')}", file=sys.stderr)
         sys.exit(1)

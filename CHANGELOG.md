@@ -13,15 +13,30 @@ This document records all formal version iterations and major changes of Las2Web
 
 ## 项目开发耗时统计 / Development Time Metrics
 
-> ⏱️ **项目累计总工时 / Total Active Development Time**: **1 小时 45 分钟 (1.75 Hours)**  
-> 📅 **自然时间跨度 / Total Calendar Span**: **2026-11-05 22:30 至 2026-11-05 23:15**  
-> 🔢 **累计交互与执行步骤 / Total Engineering Steps**: **110 Steps**  
-> 🔄 **更新机制 / Update Policy**: 每次版本构建打包发布时基于真实日志自动重新精算累计工时。
+> ⏱️ **初版记录工时 / Initial Sprint Note**: **2026-11-05 22:30\~23:15（自然跨度 45 分钟；原记录 1h 45m 含跨时段累计差异，后续迭代待按构建日志重算）**  
+> 📅 **历史记录日期 / Recorded Dates**: **2026-11-05 至 2026-11-06**（本地审计与重构见 `[Unreleased]`）  
+> 🔄 **更新机制 / Update Policy**: 每次正式版本构建打包发布时基于真实日志自动重新精算。
 
 ### 阶段与每日工时分解 / Daily Breakdown
-| 日期 / Date | 活跃开发时段 / Active Sprints | 有效工时 / Active Hours | 核心迭代内容 / Milestones |
-| :--- | :--- | :---: | :--- |
-| **2026-11-05** | 22:30~23:15 | 1h 45m (1.75h) | 项目初始化、PotreeConverter 集成、GUI 双语切换、非 ASCII 路径免疫、全隔离 %TEMP% 打包管线、客户机零运行时依赖与专属点云高程地形图标 / Initial setup, PotreeConverter integration, GUI bilingual toggle, non-ASCII immunity, isolated %TEMP% build pipeline, zero-dependency client bundling & custom terrain icon |
+| 日期 / Date | 活跃开发时段 / Active Sprints | 核心迭代内容 / Milestones |
+| :--- | :--- | :--- |
+| **2026-11-05** | 22:30\~23:15 | 项目初始化、PotreeConverter 集成、GUI 双语切换、非 ASCII 路径免疫、隔离 `%TEMP%` 打包管线、VC++ 运行库随包封装与地形图标 / Initial setup, PotreeConverter integration, GUI bilingual toggle, non-ASCII staging, isolated `%TEMP%` build pipeline, VC++ runtime bundling & terrain icon |
+| **2026-11-06** | 19:40 发布 | 修复 `main_window.py` 缺失 `import sys`、`build.py` 覆写竞争，新增 `scripts/publish_release.py` / Fixed missing `import sys`, cloud drive copytree overwrite, added `scripts/publish_release.py` |
+
+---
+
+## [v1.2612290148] - 2026-12-29 01:48
+
+### 多维自检加固、GPLv3 合规迁移与 Fluent 2 外观重建 / Audit Hardening, GPLv3 Migration & Fluent 2 Redesign
+- **健壮性与安全性加固**：
+  - `converter.py` 移除非 ASCII staging 无条件 `shutil.rmtree`，新增目标目录安全校验、唯一临时目录、`try...finally` 完整兜底、取消竞态锁、进度钳制单调性及产物 JSON 完整性检查。
+  - `server.py` 修复 HTTP 206 Range 精确字节截断与 416 单次响应头，收紧 CORS Origin 白名单（默认 `https://wwbim.github.io`），禁用目录列表并仅白名单放行 Potree 文件，补充锁与线程 `join`。
+  - `downloader.py` 移除静默 `PATH` 回退，冻结态改写 `%LOCALAPPDATA%\Las2Web\bin\`，加入官方 SHA-256 校验、下载超时、`.part` 原子替换与 Zip 路径/体积防护。
+  - `main.py` / `cli.py` 修复 `--windowed` 重定向覆盖与无控制台 `None` 流崩溃；`publish_release.py` 改为先传临时名校验再删旧重命名，新增 `--dry-run` 与 `.sha256` 附件。
+  - 新增 `logging_utils.py` 滚动日志与全局异常钩子；`build.py` 剔除未使用的 `resources/page_template/`（约 47.45 MiB）与冗余 PNG，随包带上 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`，覆盖部署时自动清理旧版本残留文件。
+- **许可合规**：保持 `PyQt6`，项目正式采用 **GNU GPL v3.0**（新增 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）。
+- **Fluent 2 外观重建**：零新增依赖的双主题（Light / Dark）Token QSS 引擎、Win32 DWM 标题栏深浅色与 Win11 圆角同步、`QPainter` HiDPI 矢量图标、WCAG 2.1 AA 全量达标、显式状态机修复切语言丢状态、`poisson_average` 与错误提示对齐；头部副标题精简为单行（`650px` 最小宽不换行）并将 `BIM-Scope` 设为可点击外部链接。
+- **测试集**：新增受 Git 跟踪的 `tests/`（stdlib `unittest`）。
 
 ---
 
@@ -68,7 +83,7 @@ This document records all formal version iterations and major changes of Las2Web
 
 ## [v1.2611052250] - 2026-11-05 22:50
 
-### 极景点云切片转换工具初版发布 / Initial Release of Las2Web Converter
+### 极简点云切片转换工具初版发布 / Initial Release of Las2Web Converter
 - **PotreeConverter 2.1.5 引擎集成与自动下载 / PotreeConverter Engine & Auto-Downloader**
   - **中文**:
     1. **依赖自动检测与补全**: 启动时检测 `bin/PotreeConverter/` 是否存在可执行文件；若不存在，自动从官方 GitHub Releases 获取 Windows x64 预编译包并静默解压就位。
@@ -95,7 +110,7 @@ This document records all formal version iterations and major changes of Las2Web
 
 - **BIM-Scope 网页查看器无缝对接 / Seamless BIM-Scope Web Viewer Integration**
   - **中文**:
-    1. **内置跨域与分块服务**: 转换完成后提供“在 BIM-Scope 中查看 3D”快捷键，自动拉起内置支持 CORS (`Access-Control-Allow-Origin: *`) 与 HTTP Range (`206 Partial Content`) 的微型本地静态服务，并在系统默认浏览器中唤起 `https://wwbim.github.io/BIM-Scope/?pointcloud=http://localhost:<PORT>/metadata.json`。
+    1. **内置跨域与分块服务**: 转换完成后提供“在 BIM-Scope 中查看 3D”快捷键，自动拉起内置支持 CORS 与 HTTP Range (`206 Partial Content`) 的微型本地静态服务，并在系统默认浏览器中唤起 `https://wwbim.github.io/BIM-Scope/?pointcloud=http://127.0.0.1:<PORT>/metadata.json`。
   - **English**:
     1. **Embedded CORS & Range Server**: Launches an internal static server supporting CORS headers and HTTP 206 Partial Content range requests, streaming local octree chunks directly into `https://wwbim.github.io/BIM-Scope/`.
 

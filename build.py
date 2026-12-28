@@ -2,7 +2,7 @@
 Automated Build & Packaging Pipeline for Las2Web.
 Performs 100% of compilation, asset collection, and PyInstaller bundling inside
 Windows %TEMP% to prevent Google Drive I/O sync locks and conflicts.
-Outputs a 100% standalone portable folder and ZIP archive to Deliverables/.
+Outputs a standalone portable folder and ZIP archive to Deliverables/.
 """
 
 import os
@@ -24,9 +24,9 @@ if sys.platform == "win32":
 # Paths
 PROJECT_ROOT = Path(__file__).resolve().parent
 DELIVERABLES_DIR = PROJECT_ROOT / "Deliverables"
-ICON_PATH = PROJECT_ROOT / "assets" / "las2web.ico"
+PYINSTALLER_TIMEOUT_SECONDS = 300
 
-# VC++ Runtime DLLs to guarantee 100% zero-dependency on target client machines
+# VC++ Runtime DLLs to guarantee zero-dependency on target client machines
 VC_RUNTIME_DLLS = [
     "msvcp140.dll",
     "msvcp140_1.dll",
@@ -38,14 +38,89 @@ VC_RUNTIME_DLLS = [
 ]
 
 
+def _find_vc_runtime_dirs() -> list[Path]:
+    """Locate official Visual Studio Redistributable CRT directories first, then System32."""
+    dirs: list[Path] = []
+    for env_key in ("ProgramFiles", "ProgramFiles(x86)"):
+        pf = os.environ.get(env_key)
+        if not pf:
+            continue
+        vs_root = Path(pf) / "Microsoft Visual Studio"
+        if vs_root.is_dir():
+            for crt in sorted(vs_root.rglob("Microsoft.VC*.CRT"), reverse=True):
+                if crt.is_dir() and "x64" in str(crt).lower():
+                    dirs.append(crt)
+
+    sys_root = Path(os.environ.get("SystemRoot", "C:/Windows"))
+    sys32 = sys_root / "System32"
+    if sys32.is_dir():
+        dirs.append(sys32)
+    return dirs
+
+
 def ensure_vc_runtimes_in_dir(target_dir: Path):
-    """Copy VC++ runtime DLLs from System32 into target directory if missing."""
-    sys32 = Path("C:/Windows/System32")
+    """Copy missing VC++ runtime DLLs preferring official VS Redist over System32."""
+    search_dirs = _find_vc_runtime_dirs()
     for dll in VC_RUNTIME_DLLS:
-        src = sys32 / dll
         dst = target_dir / dll
-        if src.is_file() and not dst.is_file():
-            shutil.copy2(str(src), str(dst))
+        if dst.is_file():
+            continue
+        for src_dir in search_dirs:
+            src = src_dir / dll
+            if src.is_file():
+                shutil.copy2(str(src), str(dst))
+                print(f"    + {dll} (from {src_dir})")
+                break
+
+
+def stage_potree_converter(src_dir: Path, dst_dir: Path) -> None:
+    """
+    Stage only runtime binaries, DLLs, and licenses for PotreeConverter.
+    Intentionally excludes unused resources/page_template/ (~47.45 MiB, 401 files).
+    """
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in src_dir.iterdir():
+        if item.is_file():
+            shutil.copy2(str(item), str(dst_dir / item.name))
+
+    licenses_src = src_dir / "licenses"
+    if licenses_src.is_dir():
+        shutil.copytree(str(licenses_src), str(dst_dir / "licenses"), dirs_exist_ok=True)
+
+
+def deploy_clean_directory(src_dir: Path, dst_dir: Path) -> None:
+    """Deploy build output to dst_dir while pruning stale files from prior builds."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    expected_rel = set()
+
+    for root, dirs, files in os.walk(src_dir):
+        rel_root = Path(root).relative_to(src_dir)
+        target_root = dst_dir / rel_root
+        target_root.mkdir(parents=True, exist_ok=True)
+        for d in dirs:
+            expected_rel.add(rel_root / d)
+        for f in files:
+            rel_file = rel_root / f
+            expected_rel.add(rel_file)
+            shutil.copy2(str(Path(root) / f), str(dst_dir / rel_file))
+
+    # Prune obsolete files/directories left behind by previous versions
+    for root, dirs, files in os.walk(dst_dir, topdown=False):
+        rel_root = Path(root).relative_to(dst_dir)
+        for f in files:
+            rel_file = rel_root / f
+            if rel_file not in expected_rel:
+                try:
+                    (dst_dir / rel_file).unlink()
+                except OSError as e:
+                    print(f"  ! Warning: failed to prune stale file {rel_file}: {e}", file=sys.stderr)
+        for d in dirs:
+            rel_d = rel_root / d
+            if rel_d not in expected_rel:
+                try:
+                    (dst_dir / rel_d).rmdir()
+                except OSError:
+                    pass
 
 
 def build_package():
@@ -54,7 +129,6 @@ def build_package():
     print("========================================================")
     print(f"Project Source: {PROJECT_ROOT}")
 
-    # Ensure Deliverables directory exists
     DELIVERABLES_DIR.mkdir(parents=True, exist_ok=True)
 
     # 1. Ensure PotreeConverter is ready
@@ -73,11 +147,14 @@ def build_package():
         staging_src = temp_build_root / "src_project"
         staging_src.mkdir(parents=True, exist_ok=True)
 
-        # Copy necessary project files into staging area
-        print("  ✓ Staging source code and dependencies to local drive...")
+        print("  ✓ Staging source code and minimal runtime assets...")
         shutil.copytree(str(PROJECT_ROOT / "src"), str(staging_src / "src"), dirs_exist_ok=True)
-        shutil.copytree(str(PROJECT_ROOT / "assets"), str(staging_src / "assets"), dirs_exist_ok=True)
-        shutil.copytree(str(PROJECT_ROOT / "bin"), str(staging_src / "bin"), dirs_exist_ok=True)
+        (staging_src / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(PROJECT_ROOT / "assets" / "las2web.ico"), str(staging_src / "assets" / "las2web.ico"))
+        stage_potree_converter(
+            PROJECT_ROOT / "bin" / "PotreeConverter",
+            staging_src / "bin" / "PotreeConverter",
+        )
         shutil.copy2(str(PROJECT_ROOT / "main.py"), str(staging_src / "main.py"))
         shutil.copy2(str(PROJECT_ROOT / "cli.py"), str(staging_src / "cli.py"))
 
@@ -87,8 +164,8 @@ def build_package():
 
         # 3. Execute PyInstaller completely within %TEMP%
         print("\n[Step 3/5] Executing PyInstaller in isolated temp workspace...")
-        converter_data = f"{staging_src / 'bin' / 'PotreeConverter'};bin/PotreeConverter"
-        assets_data = f"{staging_src / 'assets'};assets"
+        converter_data = f"{staging_src / 'bin' / 'PotreeConverter'}{os.pathsep}bin/PotreeConverter"
+        assets_data = f"{staging_src / 'assets'}{os.pathsep}assets"
 
         cmd = [
             sys.executable,
@@ -99,6 +176,7 @@ def build_package():
             "--onedir",
             "--windowed",
             "--name=Las2Web",
+            "--hidden-import=cli",
             f"--icon={staging_src / 'assets' / 'las2web.ico'}",
             f"--distpath={dist_path}",
             f"--workpath={work_path}",
@@ -109,7 +187,15 @@ def build_package():
         ]
 
         print("  Running PyInstaller command...")
-        res = subprocess.run(cmd, cwd=str(staging_src), capture_output=True, text=True)
+        res = subprocess.run(
+            cmd,
+            cwd=str(staging_src),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PYINSTALLER_TIMEOUT_SECONDS,
+        )
         if res.returncode != 0:
             print("  ❌ PyInstaller Compilation Error:", file=sys.stderr)
             print(res.stdout, file=sys.stderr)
@@ -120,11 +206,15 @@ def build_package():
         if not built_app_dir.is_dir():
             raise FileNotFoundError(f"Expected build output not found at: {built_app_dir}")
 
-        # Inject VC++ runtimes into application root as well
+        # Inject VC++ runtimes and license compliance documents into application root
         ensure_vc_runtimes_in_dir(built_app_dir)
-        print("  ✓ Standalone executable compiled successfully with all runtimes bundled.")
+        for legal_file in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            src_legal = PROJECT_ROOT / legal_file
+            if src_legal.is_file():
+                shutil.copy2(str(src_legal), str(built_app_dir / legal_file))
+        print("  ✓ Standalone executable compiled successfully with runtimes & licenses bundled.")
 
-        # 4. Create ZIP distribution archive
+        # 4. Create and verify ZIP distribution archive
         print("\n[Step 4/5] Creating distribution ZIP package...")
         zip_temp_path = temp_build_root / "Las2Web_win64.zip"
         with zipfile.ZipFile(zip_temp_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -134,25 +224,32 @@ def build_package():
                     rel_p = Path("Las2Web") / full_p.relative_to(built_app_dir)
                     zf.write(full_p, str(rel_p))
 
-        zip_size_mb = zip_temp_path.stat().st_size / (1024 * 1024)
-        print(f"  ✓ Distribution archive created: {zip_size_mb:.2f} MB")
+        with zipfile.ZipFile(zip_temp_path, "r") as zf:
+            bad_member = zf.testzip()
+            if bad_member is not None:
+                raise RuntimeError(f"Distribution ZIP integrity check failed on member: {bad_member}")
 
-        # 5. Copy final deliverables to Deliverables/
+        zip_size_mb = zip_temp_path.stat().st_size / (1024 * 1024)
+        print(f"  ✓ Distribution archive created & verified: {zip_size_mb:.2f} MB")
+
+        # 5. Copy final deliverables to Deliverables/ (pruning stale files)
         print("\n[Step 5/5] Deploying deliverables to project Deliverables/ folder...")
         target_app_dir = DELIVERABLES_DIR / "Las2Web"
         target_zip = DELIVERABLES_DIR / "Las2Web_win64.zip"
 
-        shutil.copytree(str(built_app_dir), str(target_app_dir), dirs_exist_ok=True)
+        deploy_clean_directory(built_app_dir, target_app_dir)
         shutil.copy2(str(zip_temp_path), str(target_zip))
 
         print(f"  ✓ Standalone App Folder: {target_app_dir}")
         print(f"  ✓ Portable ZIP Archive:  {target_zip} ({zip_size_mb:.2f} MB)")
 
     finally:
-        # Clean up temporary build files from local drive
         print("\n🧹 Cleaning up temporary build workspace in %TEMP%...")
-        shutil.rmtree(temp_build_root, ignore_errors=True)
-        print("  ✓ Cleanup complete.")
+        try:
+            shutil.rmtree(temp_build_root)
+            print("  ✓ Cleanup complete.")
+        except OSError as e:
+            print(f"  ! Warning: failed to remove temp build dir '{temp_build_root}': {e}", file=sys.stderr)
 
     print("\n========================================================")
     print("✅ Build Finished Successfully! Deliverables ready for distribution.")

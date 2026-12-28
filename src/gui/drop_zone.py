@@ -1,19 +1,23 @@
 """
-Drag and Drop zone widget with visual hover state and instant conversion trigger.
+Fluent 2 Drag-and-Drop zone widget with crisp vector iconography,
+verified hover/error states, and instant conversion trigger.
 """
 
 from pathlib import Path
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QFileDialog,
     QFrame,
-    QVBoxLayout,
     QLabel,
     QPushButton,
-    QFileDialog,
+    QSizePolicy,
+    QVBoxLayout,
 )
 
+from ..core.converter import SUPPORTED_EXTENSIONS, is_supported_file
 from .i18n import i18n
-from ..core.converter import is_supported_file, SUPPORTED_EXTENSIONS
+from .icons import cloud_upload_pixmap
+from .theme import theme
 
 
 class DropZoneWidget(QFrame):
@@ -25,28 +29,43 @@ class DropZoneWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
+        self.setMinimumHeight(168)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self._has_error = False
 
         layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(6)
+        layout.addStretch(1)
 
-        # Large Icon
-        self.icon_label = QLabel("☁️")
+        # Crisp HiDPI vector icon
+        self.icon_label = QLabel()
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_label.setStyleSheet("font-size: 42px;")
         layout.addWidget(self.icon_label)
 
         # Title
         self.title_label = QLabel()
         self.title_label.setObjectName("dropTitle")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setWordWrap(True)
         layout.addWidget(self.title_label)
 
         # Subtitle
         self.subtitle_label = QLabel()
         self.subtitle_label.setObjectName("dropSubtitle")
         self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.subtitle_label.setWordWrap(True)
         layout.addWidget(self.subtitle_label)
+
+        # Validation feedback message (hidden unless unsupported file dropped/chosen)
+        self.feedback_label = QLabel()
+        self.feedback_label.setObjectName("dropFeedback")
+        self.feedback_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.feedback_label.setWordWrap(True)
+        self.feedback_label.setVisible(False)
+        layout.addWidget(self.feedback_label)
+
+        layout.addSpacing(4)
 
         # Browse button
         self.btn_select = QPushButton()
@@ -54,15 +73,57 @@ class DropZoneWidget(QFrame):
         self.btn_select.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_select.clicked.connect(self._on_browse_click)
         layout.addWidget(self.btn_select, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addStretch(1)
 
+        self.retheme_ui()
         self.retranslate_ui()
-        i18n.language_changed.connect(lambda _: self.retranslate_ui())
+        i18n.language_changed.connect(self.retranslate_ui)
+        theme.theme_changed.connect(self.retheme_ui)
 
-    def retranslate_ui(self):
+    def _polish(self) -> None:
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+        self.update()
+
+    def _set_hover(self, active: bool) -> None:
+        """Toggle dynamic hover property and force QSS re-evaluation."""
+        if active:
+            self._set_error(False)
+        self.setProperty("hover", active)
+        self._update_icon(hover=active, error=self._has_error)
+        self._polish()
+
+    def _set_error(self, active: bool) -> None:
+        self._has_error = active
+        self.setProperty("error", active)
+        self.feedback_label.setVisible(active)
+        if active:
+            self.feedback_label.setText(i18n.t("err_unsupported_file"))
+        self._update_icon(hover=bool(self.property("hover")), error=active)
+        self._polish()
+
+    def _update_icon(self, hover: bool = False, error: bool = False) -> None:
+        tokens = theme.tokens
+        if error:
+            color = tokens["danger_fg"]
+        elif hover:
+            color = tokens["brand_accent"]
+        else:
+            color = tokens["text_muted"]
+        self.icon_label.setPixmap(cloud_upload_pixmap(color, size=44))
+
+    def retheme_ui(self, _mode: str | None = None) -> None:
+        self._update_icon(hover=bool(self.property("hover")), error=self._has_error)
+
+    def retranslate_ui(self, _lang: str | None = None) -> None:
         """Update strings on locale change."""
         self.title_label.setText(i18n.t("drop_prompt_title"))
         self.subtitle_label.setText(i18n.t("drop_prompt_sub"))
         self.btn_select.setText(i18n.t("btn_select_file"))
+        self.btn_select.setAccessibleName(i18n.t("btn_select_file"))
+        if self._has_error:
+            self.feedback_label.setText(i18n.t("err_unsupported_file"))
 
     def _on_browse_click(self):
         """File open dialog fallback."""
@@ -75,20 +136,23 @@ class DropZoneWidget(QFrame):
         if files:
             valid_files = [f for f in files if is_supported_file(f)]
             if valid_files:
+                self._set_error(False)
                 self.files_dropped.emit(valid_files)
+            else:
+                self._set_error(True)
 
     def dragEnterEvent(self, event):
         """Check if dragged content contains valid point cloud files."""
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
             has_supported = any(
-                Path(u.toLocalFile()).suffix.lower() in SUPPORTED_EXTENSIONS
+                Path(u.toLocalFile()).is_file()
+                and Path(u.toLocalFile()).suffix.lower() in SUPPORTED_EXTENSIONS
                 for u in urls
                 if u.isLocalFile()
             )
             if has_supported:
-                self.setProperty("hover", True)
-                self.style().polish(self)
+                self._set_hover(True)
                 self.title_label.setText(i18n.t("drop_active_prompt"))
                 event.acceptProposedAction()
                 return
@@ -96,15 +160,13 @@ class DropZoneWidget(QFrame):
 
     def dragLeaveEvent(self, event):
         """Reset hover styling."""
-        self.setProperty("hover", False)
-        self.style().polish(self)
+        self._set_hover(False)
         self.retranslate_ui()
         event.accept()
 
     def dropEvent(self, event):
         """Handle dropped files and forward to conversion queue."""
-        self.setProperty("hover", False)
-        self.style().polish(self)
+        self._set_hover(False)
         self.retranslate_ui()
 
         if event.mimeData().hasUrls():
@@ -117,8 +179,10 @@ class DropZoneWidget(QFrame):
                         paths.append(str(p))
 
             if paths:
+                self._set_error(False)
                 event.acceptProposedAction()
                 self.files_dropped.emit(paths)
                 return
 
+        self._set_error(True)
         event.ignore()
