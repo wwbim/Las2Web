@@ -12,6 +12,7 @@ The source distribution and standalone Windows bundle (`Las2Web_win64.zip`) incl
 | **PyQt6-Qt6** | `6.12.0` | `LGPL-3.0` | Qt 6 runtime libraries distributed dynamically in `_internal/` |
 | **PyQt6-sip** | `13.13.0` | `BSD-2-Clause` | SIP runtime support module for PyQt6 |
 | **PotreeConverter** | `2.1.5` | `BSD-2-Clause` | Copyright 2020 Markus Schütz; see `bin/PotreeConverter/licenses/license_potree_converter.txt` |
+| **laz-perf** | `3.4.0` | `Apache-2.0` | Hobu Inc.; statically linked into `Las2WebCudaConverter.exe` for LAZ decoding and COPC 1.0 writing; see `licenses/license_lazperf.txt` |
 | **LASzip** (`laszip.dll`) | bundled with PotreeConverter | `LGPL-2.1` | Dynamically linked library; see `bin/PotreeConverter/licenses/license_laszip.txt` |
 | **Brotli** | bundled with PotreeConverter | `MIT` | Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors; see `bin/PotreeConverter/licenses/license_brotli.txt` |
 | **nlohmann/json** | bundled with PotreeConverter | `MIT` | Copyright (c) 2013-2020 Niels Lohmann; see `bin/PotreeConverter/licenses/license_json.txt` |
@@ -24,3 +25,5 @@ The source distribution and standalone Windows bundle (`Las2Web_win64.zip`) incl
 - `Las2Web` 采用 PyInstaller `--onedir` 方式打包，LGPL 协议动态库（`Qt6*.dll`、`laszip.dll`）保持为独立文件而非静态链接。
 - Upstream license texts for PotreeConverter and its bundled libraries are preserved under `bin/PotreeConverter/licenses/` inside the distribution package.
 - PotreeConverter 及其内置依赖的原始许可全文均保留于分发包内的 `bin/PotreeConverter/licenses/` 目录。
+- The Apache-2.0 license text for `laz-perf 3.4.0` is preserved at `licenses/license_lazperf.txt` inside the distribution package (and `native/cuda_potree/licenses/license_lazperf.txt` in source).
+- `laz-perf 3.4.0` 的 Apache-2.0 许可全文保留于分发包内的 `licenses/license_lazperf.txt`（源码见 `native/cuda_potree/licenses/license_lazperf.txt`）。

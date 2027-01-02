@@ -1,14 +1,12 @@
 """
 Lightweight local HTTP static server with full CORS and HTTP Range support.
 Enables web viewers like BIM-Scope (https://wwbim.github.io/BIM-Scope/)
-to stream point cloud octree chunks (metadata.json, octree.bin, hierarchy.bin) directly.
+to stream Potree 2.x octree chunks or single-file COPC (.copc.laz) point clouds directly.
 """
 
 import os
-import sys
 import re
 import posixpath
-import socket
 import threading
 import webbrowser
 from pathlib import Path
@@ -34,12 +32,13 @@ def _extract_origin(url: str) -> str:
 class CORSAndRangeRequestHandler(SimpleHTTPRequestHandler):
     """
     HTTP Request Handler with:
-    1. Origin-restricted CORS headers (defaulting to BIM-Scope origin).
-    2. HTTP Byte Range support (mandatory for potree-core chunk streaming).
-    3. Strict allowlist of Potree output files with directory listing disabled.
+    1. Origin-restricted CORS + Private Network Access headers (defaulting to BIM-Scope origin).
+    2. HTTP Byte Range support (mandatory for potree-core and copc.js chunk streaming).
+    3. Strict file allowlist with directory listing disabled.
     """
 
     allowed_origins: frozenset[str] = frozenset({_extract_origin(DEFAULT_BIM_SCOPE_URL)})
+    allowed_files: frozenset[str] = ALLOWED_SERVE_FILES
 
     def _get_allowed_origin(self) -> str | None:
         origin = self.headers.get("Origin")
@@ -47,11 +46,17 @@ class CORSAndRangeRequestHandler(SimpleHTTPRequestHandler):
             return origin
         return None
 
+    def guess_type(self, path):
+        if str(path).lower().endswith(".laz"):
+            return "application/octet-stream"
+        return super().guess_type(path)
+
     def end_headers(self):
         # Restricted CORS headers (only echo allowed origins)
         allowed_origin = self._get_allowed_origin()
         if allowed_origin:
             self.send_header("Access-Control-Allow-Origin", allowed_origin)
+            self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
         self.send_header(
@@ -82,7 +87,7 @@ class CORSAndRangeRequestHandler(SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.FORBIDDEN, "Directory listing disabled")
             return None
 
-        if "/" in rel_name or rel_name not in ALLOWED_SERVE_FILES:
+        if "/" in rel_name or rel_name not in self.allowed_files:
             self.send_error(HTTPStatus.NOT_FOUND, "File not found")
             return None
 
@@ -187,13 +192,14 @@ class CORSAndRangeRequestHandler(SimpleHTTPRequestHandler):
 
 
 class LocalPointcloudServer:
-    """Thread-safe background server serving a specified point cloud directory."""
+    """Thread-safe background server serving a Potree directory or a single COPC file."""
 
     def __init__(
         self,
         root_dir: Path | str,
         port: int = 0,
         allowed_origins: frozenset[str] | set[str] | None = None,
+        allowed_files: frozenset[str] | set[str] | None = None,
     ):
         self.root_dir = Path(root_dir).resolve()
         self.port = port
@@ -201,6 +207,9 @@ class LocalPointcloudServer:
             frozenset(allowed_origins)
             if allowed_origins is not None
             else frozenset({_extract_origin(DEFAULT_BIM_SCOPE_URL)})
+        )
+        self.allowed_files = (
+            frozenset(allowed_files) if allowed_files is not None else ALLOWED_SERVE_FILES
         )
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -212,9 +221,11 @@ class LocalPointcloudServer:
             return self.actual_port
 
         origins = self.allowed_origins
+        files = self.allowed_files
 
         class _BoundHandler(CORSAndRangeRequestHandler):
             allowed_origins = origins
+            allowed_files = files
 
         def handler(*args, **kwargs):
             return _BoundHandler(*args, directory=str(self.root_dir), **kwargs)
@@ -254,21 +265,27 @@ def stop_pointcloud_server() -> None:
 
 
 def serve_pointcloud(
-    folder_path: Path | str,
+    target_path: Path | str,
     preferred_port: int = 9005,
     allowed_origins: frozenset[str] | set[str] | None = None,
 ) -> tuple[str, int]:
     """
-    Ensure the point cloud folder is served via HTTP with CORS & Range support.
-    Returns (url_to_metadata, port).
+    Ensure a Potree 2.x folder or single .copc.laz file is served via HTTP with CORS & Range support.
+    Returns (pointcloud_entry_url, port).
     """
     global _global_server
-    path = Path(folder_path).resolve()
-    if path.is_file():
-        path = path.parent
+    path = Path(target_path).resolve()
 
-    if not (path / "metadata.json").is_file():
-        raise FileNotFoundError(f"Point cloud metadata.json not found in: {path}")
+    if path.is_file() and path.name.lower().endswith(".copc.laz"):
+        serve_dir = path.parent
+        allowed_files = frozenset({path.name})
+        entry_rel = quote(path.name, safe="")
+    else:
+        serve_dir = path.parent if path.is_file() else path
+        if not (serve_dir / "metadata.json").is_file():
+            raise FileNotFoundError(f"Point cloud metadata.json not found in: {serve_dir}")
+        allowed_files = ALLOWED_SERVE_FILES
+        entry_rel = "metadata.json"
 
     origins = (
         frozenset(allowed_origins)
@@ -277,48 +294,63 @@ def serve_pointcloud(
     )
 
     with _server_lock:
-        # If already running for this directory with the same origin policy, reuse port
         if (
             _global_server
-            and _global_server.root_dir == path
+            and _global_server.root_dir == serve_dir
             and _global_server.server
             and _global_server.allowed_origins == origins
+            and _global_server.allowed_files == allowed_files
         ):
             port = _global_server.actual_port
         else:
             if _global_server:
                 _global_server.stop()
-            _global_server = LocalPointcloudServer(path, port=preferred_port, allowed_origins=origins)
+            _global_server = LocalPointcloudServer(
+                serve_dir,
+                port=preferred_port,
+                allowed_origins=origins,
+                allowed_files=allowed_files,
+            )
             try:
                 port = _global_server.start()
             except OSError:
-                # Fallback to random free port
                 logger.warning("Preferred port %s unavailable; falling back to ephemeral port.", preferred_port)
-                _global_server = LocalPointcloudServer(path, port=0, allowed_origins=origins)
+                _global_server = LocalPointcloudServer(
+                    serve_dir,
+                    port=0,
+                    allowed_origins=origins,
+                    allowed_files=allowed_files,
+                )
                 port = _global_server.start()
-            logger.info("Serving point cloud %s on 127.0.0.1:%s (origins=%s)", path, port, sorted(origins))
+            logger.info(
+                "Serving point cloud %s (files=%s) on 127.0.0.1:%s (origins=%s)",
+                serve_dir,
+                sorted(allowed_files),
+                port,
+                sorted(origins),
+            )
 
-    metadata_url = f"http://127.0.0.1:{port}/metadata.json"
-    return metadata_url, port
+    entry_url = f"http://127.0.0.1:{port}/{entry_rel}"
+    return entry_url, port
 
 
 def open_in_bim_scope(
-    folder_path: Path | str,
+    target_path: Path | str,
     viewer_base_url: str = DEFAULT_BIM_SCOPE_URL,
     preferred_port: int = 9005,
     auto_open_browser: bool = True,
 ) -> str:
     """
-    Start local CORS server for the converted folder and open in BIM-Scope viewer.
+    Start local CORS/Range server for the converted Potree folder or COPC file and open in BIM-Scope.
     Returns the target browser URL.
     """
     viewer_origin = _extract_origin(viewer_base_url)
-    metadata_url, _ = serve_pointcloud(
-        folder_path,
+    entry_url, _ = serve_pointcloud(
+        target_path,
         preferred_port=preferred_port,
         allowed_origins={viewer_origin},
     )
-    encoded_param = quote(metadata_url, safe="")
+    encoded_param = quote(entry_url, safe="")
     target_url = f"{viewer_base_url.rstrip('/')}/?pointcloud={encoded_param}"
 
     if auto_open_browser:

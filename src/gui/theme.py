@@ -416,6 +416,61 @@ QLabel#fieldLabel {{
     color: {t["text_secondary"]};
 }}
 
+/* Fluent 2 Segmented Control (Output Format) */
+QFrame#formatSegment {{
+    background-color: {t["surface_sunken"]};
+    border: 1px solid {t["stroke_subtle"]};
+    border-radius: 7px;
+}}
+
+QPushButton[segment="true"] {{
+    background-color: transparent;
+    color: {t["text_secondary"]};
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    min-height: 20px;
+}}
+
+QPushButton[segment="true"]:hover {{
+    background-color: {t["surface_hover"]};
+    color: {t["text_primary"]};
+}}
+
+QPushButton[segment="true"]:pressed {{
+    background-color: {t["surface_pressed"]};
+}}
+
+QPushButton[segment="true"]:checked {{
+    background-color: {t["brand_primary"]};
+    color: {t["text_on_brand"]};
+    border-color: {t["brand_primary"]};
+}}
+
+QPushButton[segment="true"]:checked:hover {{
+    background-color: {t["brand_primary_hover"]};
+    border-color: {t["brand_primary_hover"]};
+}}
+
+QPushButton[segment="true"]:focus {{
+    border: 2px solid {t["focus_ring"]};
+    padding: 4px 11px;
+}}
+
+QPushButton[segment="true"]:disabled {{
+    background-color: transparent;
+    color: {t["text_disabled"]};
+    border-color: transparent;
+}}
+
+QPushButton[segment="true"]:checked:disabled {{
+    background-color: {t["surface_disabled"]};
+    color: {t["text_disabled"]};
+    border-color: {t["stroke_disabled"]};
+}}
+
 /* Fluent ComboBox */
 QComboBox {{
     background-color: {t["surface_subtle"]};

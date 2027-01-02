@@ -90,6 +90,40 @@ class GuiAndThemeTests(unittest.TestCase):
             [self.win.combo_method.itemData(i) for i in range(self.win.combo_method.count())],
             ["poisson", "poisson_average", "random"],
         )
+        self.assertEqual(
+            [self.win.combo_attributes.itemData(i) for i in range(self.win.combo_attributes.count())],
+            ["all", "rgb", "rgb_intensity", "classification"],
+        )
+        self.assertEqual(
+            [self.win.combo_multi_mode.itemData(i) for i in range(self.win.combo_multi_mode.count())],
+            ["merge", "separate"],
+        )
+
+    def test_format_segment_default_copc_and_option_states(self):
+        # Default format is COPC; Potree-only combos disabled
+        self.assertEqual(self.win._selected_format(), "copc")
+        self.assertFalse(self.win.combo_encoding.isEnabled())
+        self.assertFalse(self.win.combo_attributes.isEnabled())
+        self.assertTrue(self.win.combo_method.isEnabled())
+        self.assertTrue(self.win.combo_multi_mode.isEnabled())
+
+        # Switching to Potree or Both re-enables Potree options
+        self.win.btn_fmt_potree.setChecked(True)
+        self.win._sync_format_option_states()
+        self.assertEqual(self.win._selected_format(), "potree")
+        self.assertTrue(self.win.combo_encoding.isEnabled())
+        self.assertTrue(self.win.combo_attributes.isEnabled())
+
+        self.win.btn_fmt_both.setChecked(True)
+        self.win._sync_format_option_states()
+        self.assertEqual(self.win._selected_format(), "both")
+        self.assertTrue(self.win.combo_encoding.isEnabled())
+        self.assertTrue(self.win.combo_attributes.isEnabled())
+
+        self.win.btn_fmt_copc.setChecked(True)
+        self.win._sync_format_option_states()
+        self.assertFalse(self.win.combo_encoding.isEnabled())
+        self.assertFalse(self.win.combo_attributes.isEnabled())
 
     def test_worker_exception_and_close_event(self):
         class BoomTask:

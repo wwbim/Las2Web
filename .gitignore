@@ -50,7 +50,12 @@ bin/
 # Test scratch & output folders
 test_output/
 *_potree/
+!native/cuda_potree/
+native/*/build/
 scratch/
+Sample LAZ/
+*.las
+*.laz
 
 # IMPORTANT: AI Handover document is strictly local and must NEVER be published to GitHub
 AI_HANDOVER.md

@@ -1,98 +1,105 @@
-# Las2Web ☁️
+# Las2Web
 
-> 🌐 **配套网页端三维查看器 / Companion Web 3D Viewer**: [https://wwbim.github.io/BIM-Scope/](https://wwbim.github.io/BIM-Scope/)  
-> 💾 **最新便携版发布 / Latest Release**: [Las2Web v1.2612290148](https://github.com/wwbim/Las2Web/releases/tag/v1.2612290148)  
-> 📦 **基于 PotreeConverter 驱动的极简点云切片转换工具**  
-> **A Minimal Point Cloud Octree Converter Powered by PotreeConverter for Web Viewers**  
-> 即拖即转 • 就地另存 • 纯本地运行 • 中英双语一键无感切换  
-> Instant Drag-and-Drop • In-Place Output • 100% Local Execution • Zero-Restart Bilingual Toggle
-
----
-
-## 🌟 核心特色 / Key Highlights
-
-### 1. 🎯 极简即拖即转交互 / Instant Drag-and-Drop Workflow
-- 无需层层点击繁琐的配置弹窗，直接将 `.las` 或 `.laz` 点云文件拖入主窗口即可瞬间启动转换流水线。
-- No complicated nested configuration wizards. Simply drag and drop `.las` or `.laz` point cloud files into the window to trigger the conversion pipeline immediately.
-
-### 2. 📁 自动就地另存 / In-Place Output Beside Source File
-- 默认在源文件同级目录下自动创建 `<原文件名>_potree` 文件夹，避免同名文件覆盖，同时省去手动挑选输出目录的繁琐步骤。
-- Automatically generates a dedicated `<filename>_potree` folder alongside the original point cloud file, preventing accidental overwrites while eliminating manual directory picking.
-
-### 3. 🌐 网页端规范适配 (Potree 2.x & potree-core) / Full Web Potree 2.x Standard
-- 底层集成官方 PotreeConverter 2.1.5，输出包含 `metadata.json`、`octree.bin` 和 `hierarchy.bin` 的标准八叉树切片结构，天然无缝支持 `potree-core` 与 WebGL 渲染管线。
-- Powered by official PotreeConverter 2.1.5, emitting standard octree chunk structures (`metadata.json`, `octree.bin`, `hierarchy.bin`) natively tailored for `potree-core` and WebGL streaming pipelines.
-
-### 4. 🔗 无缝对接 BIM-Scope 网页查看器 / Seamless BIM-Scope Web Viewer Integration
-- 转换完成后一键唤起内置支持跨域（CORS）与分块（HTTP 206 Range）的轻量本地文件服务器，自动调用系统默认浏览器打开 [BIM-Scope](https://wwbim.github.io/BIM-Scope/) 查看器载入模型。
-- One-click integration with [BIM-Scope](https://wwbim.github.io/BIM-Scope/). Automatically launches an internal CORS & HTTP Range streaming file server and opens the web viewer in your default browser.
-
-### 5. 🌏 中英双语与 Fluent 2 深浅色即时切换 / Zero-Restart Bilingual & Fluent 2 Theme Toggle
-- 界面右上角提供深浅色主题与语言切换按钮，支持跟随 Windows 系统深浅色、在浅色/深色与简体中文/英文之间秒级切换，所有状态提示与配置文本即时更新，无需重启程序。
-- Dedicated theme and language toggle buttons in the header. Automatically follows Windows Light/Dark preference and switches smoothly between Light/Dark and English/Simplified Chinese without restarting.
-
-### 6. 💻 双模式分流 (GUI & CLI) / Dual Mode: GUI & Headless CLI
-- 双击运行无参启动现代化 PyQt6 桌面界面；在终端或脚本中传参调用即可直接以无头 CLI 模式运行，完美契合批处理自动化工作流。
-- Launch without arguments to enjoy a clean, modern PyQt6 desktop GUI, or supply command-line arguments to execute high-throughput headless batch conversions.
-
-### 7. 🛡️ 客户机零运行时依赖 & 云盘全隔离打包 / Zero-Dependency Client & Isolated Temp Build
-- 内置集成 Visual C++ 2015-2022 全套运行库，客户电脑无 Python、无 VC++ 也能直接解压运行；打包流水线 100% 在系统临时目录（`%TEMP%`）运行，彻底告别 Google Drive 云端硬盘实时同步带来的文件锁死隐患。
-- Complete bundling of Visual C++ 2015-2022 runtime DLLs; client PCs require no Python or VC++ installations. Automated packaging runs 100% in `%TEMP%` to eliminate Google Drive file locking issues.
+> **配套网页端三维查看器 / Companion Web 3D Viewer**: [https://wwbim.github.io/BIM-Scope/](https://wwbim.github.io/BIM-Scope/)  
+> **最新便携版发布 / Latest Release**: [Las2Web v2.0.0](https://github.com/wwbim/Las2Web/releases/tag/v2.0.0)  
+> **支持 COPC 1.0 (`.copc.laz`) 与 Potree 2.x 双格式的极简点云转换工具**  
+> **A Minimal Dual-Format Point Cloud Converter for COPC 1.0 (`.copc.laz`) & Potree 2.x**  
+> 即拖即转 • 双格式单次直出 • 原生 CUDA/CPU 加速 • 中英双语与 Fluent 2 深浅色切换  
+> Instant Drag-and-Drop • Single-Pass Dual Export • Native CUDA/CPU Acceleration • Bilingual Fluent 2 UI
 
 ---
 
-## 🚀 快速上手 / Quick Start
+## 核心特色 / Key Highlights
+
+### 1. COPC 1.0 与 Potree 2.x 双格式输出 / Dual-Format Export (COPC 1.0 + Potree 2.x)
+- 默认输出云原生单文件 **COPC 1.0（`.copc.laz`）**，兼容 **BIM-Scope**、**QGIS**、**CloudCompare** 及 `copc.js`，同时保留 **Potree 2.x**（`metadata.json` / `octree.bin` / `hierarchy.bin`）与 **双格式（Both）** 选项。
+- Defaults to cloud-native single-file **COPC 1.0 (`.copc.laz`)** compatible with **BIM-Scope**, **QGIS**, **CloudCompare**, and `copc.js`, while retaining **Potree 2.x** and single-pass **Both** export.
+- 选择 **Both** 且编码为 `UNCOMPRESSED` 时，原生引擎仅读盘一次、仅排序一次，同时生成 `.copc.laz` 与 `_potree/`。
+- When **Both** is selected with `UNCOMPRESSED`, the native engine reads disk once and sorts once to emit both `.copc.laz` and `_potree/`.
+
+### 2. 原生 C++20 + CUDA GPU 加速与并行 LAZ 解码 / Native CUDA/CPU Engine & Parallel LAZ
+- 内置 `Las2WebCudaConverter.exe`（基于 C++20、CUDA 13.4 与静态链接 `laz-perf 3.4.0`），动态识别任意 NVIDIA GPU（Ampere / Ada RTX 40 / Hopper / Blackwell RTX PRO 系列），无独显时自动切换至位精确的多线程 CPU 兜底引擎。
+- Bundles `Las2WebCudaConverter.exe` (C++20, CUDA 13.4, statically linked `laz-perf 3.4.0`). Dynamically detects any NVIDIA GPU (Ampere / Ada RTX 40 / Hopper / Blackwell RTX PRO) and automatically falls back to a bit-exact multi-threaded CPU Morton engine when no GPU is present.
+- 支持 `.las` 与 `.laz`（含现有 `.copc.laz`）16 线程并行解码；对 Google Drive / OneDrive 等云盘虚拟目录自动切换顺序流式读取，并自动避免覆盖源 `.copc.laz` 文件。
+- Supports 16-thread parallel decoding of `.las` and `.laz` (including existing `.copc.laz`), switches to sequential streaming for cloud/virtual drives (Google Drive / OneDrive), and guards against overwriting source `.copc.laz` files in place.
+
+### 3. 即拖即转、多文件合并/队列与本地高速盘隔离 / Drag-and-Drop, Batching & NVMe Isolation
+- 支持直接拖入单个或多个 `.las`/`.laz` 文件或整个文件夹，可选合并为单一八叉树或按队列逐个独立转换；临时分块强制隔离至本地 `%TEMP%`，中文路径优先走零拷贝 8.3 短路径、NTFS 硬链接或目录联接。
+- Drop single or multiple `.las`/`.laz` files or entire folders to merge into one octree or run as a separate batch queue. Temporary chunks are isolated in local `%TEMP%`, and non-ASCII paths use zero-copy 8.3 short paths, NTFS hardlinks, or directory junctions whenever possible.
+
+### 4. 无缝预览与 QGIS 三维查看 / BIM-Scope & QGIS Compatibility
+- 内置支持 CORS、Private Network Access（PNA）与 HTTP `206 Range` 的轻量本地服务器，可同时托管 Potree 2.x 目录与单个 `.copc.laz` 文件，一键在 [BIM-Scope](https://wwbim.github.io/BIM-Scope/) 中打开。
+- Built-in local HTTP server with origin-restricted CORS, Private Network Access (PNA), and HTTP `206 Range` byte streaming serves both Potree 2.x directories and single `.copc.laz` files for one-click preview in [BIM-Scope](https://wwbim.github.io/BIM-Scope/).
+- 导出的 `.copc.laz` 支持 QGIS 原生 LOD 分级加载；在 QGIS 中可通过「视图 → 3D 地图视图 → 新建 3D 地图视图（`Ctrl+Alt+M`）」查看三维效果（若源数据无 CRS，请先指定投影坐标系并将 3D 渲染模式设为 RGB 或高程）。
+- Exported `.copc.laz` loads natively in QGIS with LOD streaming. To inspect in 3D inside QGIS, open **View → 3D Map Views → New 3D Map View** (`Ctrl+Alt+M`); assign a projected CRS if missing and set 3D symbology to RGB or elevation.
+
+### 5. Fluent 2 双语桌面端与无头 CLI / Fluent 2 Bilingual GUI & Headless CLI
+- 遵循 Fluent 2 设计规范，跟随 Windows 系统深浅色，支持浅色/深色与简体中文/英文零重启切换；双击无参启动桌面 GUI，带参运行即切换为无头 CLI。
+- Built on Fluent 2 design tokens with automatic Windows Light/Dark detection and zero-restart Light/Dark & ZH/EN switching. Launch with no arguments for GUI or pass arguments for headless CLI automation.
+
+### 6. 零依赖便携包 / Zero-Dependency Portable Package
+- 集成 `PotreeConverter 2.1.5`、`Las2WebCudaConverter.exe` 与 VC++ 2015-2022 运行库，客户机无需安装 Python 或 Conda；打包流程完全在 `%TEMP%` 隔离运行。
+- Bundles `PotreeConverter 2.1.5`, `Las2WebCudaConverter.exe`, and VC++ 2015-2022 runtimes with no Python or Conda required on client PCs. Packaging runs 100% inside `%TEMP%`.
+
+---
+
+## 快速上手 / Quick Start
+
+### 运行环境 / Requirements
+- **操作系统 / OS**: Windows 10 / 11 (x64)
+- **GPU（可选 / Optional）**: 支持任意 NVIDIA CUDA 显卡动态加速；无独显时自动使用多线程 CPU 引擎
+- **源码运行 / From Source**: Python 3.10+（推荐 3.13）及 `PyQt6`
+
+### 安装与启动 / Installation & Launch
+```powershell
+# 1. 克隆代码库 / Clone repository
+git clone https://github.com/wwbim/Las2Web.git
+cd Las2Web
+
+# 2. 安装运行依赖 / Install dependencies
+python -m pip install -r requirements.txt
+
+# 3. 启动图形界面 / Launch GUI
+python main.py
 
 # 4. 运行自动化回归测试 / Run automated regression tests
 python -m unittest discover -s tests -v
 ```
 
-### 运行环境 / Requirements
-- **操作系统 / OS**: Windows 10 / 11 (x64)
-- **Python**: Python 3.10+ (推荐 3.13)
-- **依赖库 / Dependencies**: `PyQt6`
-
-### 安装与启动 / Installation & Launch
+### 命令行 CLI 示例 / CLI Examples
 ```powershell
-# 1. 克隆或下载本代码库 / Clone or download repository
-git clone https://github.com/wwbim/Las2Web.git
-cd Las2Web
-
-# 2. 安装 Python 依赖 / Install dependencies
-python -m pip install -r requirements.txt
-
-# 3. 启动图形界面 / Launch GUI
-python main.py
-```
-
-### 命令行 CLI 使用示例 / CLI Usage Examples
-```powershell
-# 1. 基础转换（默认就地输出至 scan_potree 目录）
-# Basic conversion (in-place output to scan_potree/)
+# 默认导出 COPC 1.0（就地生成 scan.copc.laz）
+# Default COPC 1.0 export (in-place scan.copc.laz)
 python cli.py "C:\path\to\scan.las"
 
-# 2. 指定输出目录与随机采样算法
-# Specify custom output path and random sampling
-python cli.py "C:\path\to\scan.las" -o "D:\output\potree" -m random
+# 导出 Potree 2.x 并仅保留坐标 + RGB 属性
+# Export Potree 2.x keeping Position + RGB only
+python cli.py "C:\path\to\scan.las" --format potree --attributes rgb
 
-# 3. 开启 Brotli 压缩编码并在转换后自动打开网页查看器预览
-# Enable Brotli chunk compression and auto-launch web viewer
-python cli.py "C:\path\to\scan.laz" --encoding BROTLI --preview
+# 单次双格式输出（COPC + Potree）并在转换后拉起本地预览服务
+# Single-pass dual export (COPC + Potree) with local preview server
+python cli.py "C:\path\to\scan.laz" --format both --preview
+
+# 多文件独立队列转换并强制使用 CPU 引擎
+# Batch convert multiple files separately using native CPU engine
+python cli.py "C:\scans_folder" --separate --engine cpu -o "D:\output"
 ```
 
 ---
 
-## 🛠️ 打包独立单文件 / Standalone Build
-使用内置打包脚本即可将 Las2Web 与 PotreeConverter 引擎一键封装为无需 Python 环境的独立 Windows 绿色软件：
+## 打包独立便携版 / Standalone Build
 ```powershell
 python -m pip install -r requirements-dev.txt
 python build.py
 ```
-构建产物将输出至 `Deliverables/Las2Web/` 目录及便携包 `Deliverables/Las2Web_win64.zip`。
+构建产物输出至 `Deliverables/Las2Web/` 目录及便携包 `Deliverables/Las2Web_win64.zip`。  
 Build artifacts are emitted to `Deliverables/Las2Web/` and `Deliverables/Las2Web_win64.zip`.
+
+如需从源码重新编译原生 C++20/CUDA 引擎（可选）：  
+Optional native C++20/CUDA engine rebuild from source (`native/cuda_potree/`): requires Visual Studio 2022 Build Tools (C++), CMake 3.24+, Ninja, and CUDA Toolkit 12/13; CMake automatically fetches `laz-perf 3.4.0` via `FetchContent`.
 
 ---
 
-## 📄 开源与版权许可 / License
-本项目遵循 GNU General Public License v3.0（GPL-3.0）开源，详见 [LICENSE](./LICENSE) 与第三方组件声明 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。核心点云转换模块基于 [PotreeConverter](https://github.com/potree/PotreeConverter)（BSD 2-Clause 许可）与 LASzip（LGPL-2.1 许可）。
-This project is licensed under the GNU General Public License v3.0 (GPL-3.0). See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for full details. Underlying converter engine is powered by [PotreeConverter](https://github.com/potree/PotreeConverter) (BSD 2-Clause License) and LASzip (LGPL-2.1 License).
+## 开源与许可 / License
+本项目采用 **GNU General Public License v3.0（GPL-3.0）** 许可开源，详见 [LICENSE](./LICENSE) 与第三方组件声明 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。核心依赖包括 [laz-perf](https://github.com/HobuInc/laz-perf)（Apache-2.0）、[PotreeConverter](https://github.com/potree/PotreeConverter)（BSD-2-Clause）、LASzip（LGPL-2.1）与 PyQt6（GPL-3.0-only）。  
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for details. Key components include [laz-perf](https://github.com/HobuInc/laz-perf) (Apache-2.0), [PotreeConverter](https://github.com/potree/PotreeConverter) (BSD-2-Clause), LASzip (LGPL-2.1), and PyQt6 (GPL-3.0-only).

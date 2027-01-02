@@ -7,8 +7,8 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 STRINGS = {
     "app_title": {
-        "zh": "Las2Web - 极简点云格式转换工具 (Potree 2.x)",
-        "en": "Las2Web - Minimal Point Cloud Converter (Potree 2.x)",
+        "zh": "Las2Web - 极简点云转换工具 (COPC / Potree 2.x)",
+        "en": "Las2Web - Point Cloud Converter (COPC / Potree 2.x)",
     },
     "app_subtitle": {
         "zh": "拖入点云就地转换为 {link} 可读取格式",
@@ -31,8 +31,8 @@ STRINGS = {
         "en": "Drop Point Cloud Files to Convert Immediately",
     },
     "drop_prompt_sub": {
-        "zh": "支持 .las / .laz • 自动就地输出至同级 _potree 目录",
-        "en": "Supports .las / .laz • Outputs to _potree beside your file",
+        "zh": "支持 .las / .laz 多文件或文件夹 • 临时分块自动隔离至本地高速盘",
+        "en": "Supports .las / .laz files or folders • Temp chunks isolated on local NVMe",
     },
     "drop_active_prompt": {
         "zh": "松开鼠标立即开始转换",
@@ -45,6 +45,26 @@ STRINGS = {
     "options_group": {
         "zh": "转换选项",
         "en": "Conversion Options",
+    },
+    "output_format_label": {
+        "zh": "输出格式",
+        "en": "Output Format",
+    },
+    "format_copc": {
+        "zh": "COPC (.copc.laz)",
+        "en": "COPC (.copc.laz)",
+    },
+    "format_potree": {
+        "zh": "Potree 2.x",
+        "en": "Potree 2.x",
+    },
+    "format_both": {
+        "zh": "双格式 (Both)",
+        "en": "Both (COPC + Potree)",
+    },
+    "copc_option_na_tip": {
+        "zh": "COPC 1.0 固定使用 LAZ 压缩与 LAS 1.4 Format 6/7/8 标准属性，仅 Potree / 双格式下可调",
+        "en": "COPC 1.0 always uses LAZ compression with LAS 1.4 Format 6/7/8; editable in Potree / Both modes",
     },
     "sampling_method": {
         "zh": "采样方式",
@@ -73,6 +93,38 @@ STRINGS = {
     "encoding_brotli": {
         "zh": "Brotli 压缩 (体积更小)",
         "en": "BROTLI (Smaller Size)",
+    },
+    "attributes_label": {
+        "zh": "导出属性",
+        "en": "Attributes",
+    },
+    "attr_all": {
+        "zh": "全部属性 (默认)",
+        "en": "All Attributes (Default)",
+    },
+    "attr_rgb": {
+        "zh": "仅坐标 + RGB (瘦身推荐)",
+        "en": "Position + RGB (Slim)",
+    },
+    "attr_rgb_intensity": {
+        "zh": "坐标 + RGB + 强度",
+        "en": "Position + RGB + Intensity",
+    },
+    "attr_classification": {
+        "zh": "坐标 + RGB + 分类",
+        "en": "Position + RGB + Classification",
+    },
+    "multi_file_label": {
+        "zh": "多文件模式",
+        "en": "Multi-File",
+    },
+    "multi_merge": {
+        "zh": "合并拼接为单一八叉树 (默认)",
+        "en": "Merge into Single Octree (Default)",
+    },
+    "multi_separate": {
+        "zh": "逐个独立转换队列",
+        "en": "Convert Separately (Queue)",
     },
     "status_idle": {
         "zh": "就绪 - 等待拖入点云文件",
@@ -137,6 +189,10 @@ STRINGS = {
     "output_dir_label": {
         "zh": "输出位置:",
         "en": "Output:",
+    },
+    "output_both_label": {
+        "zh": "输出位置 (双格式):",
+        "en": "Outputs (Both):",
     },
     "potree_engine_ready": {
         "zh": "PotreeConverter 2.1.5 引擎",

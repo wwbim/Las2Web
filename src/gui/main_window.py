@@ -10,6 +10,7 @@ from pathlib import Path
 from PyQt6.QtCore import QPointF, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -24,7 +25,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.converter import ConversionTask
+from ..core.converter import ATTRIBUTE_PRESETS, ConversionTask, collect_pointcloud_files
+from ..core.hardware import format_hardware_badge
 from ..core.logging_utils import get_logger
 from ..core.server import DEFAULT_BIM_SCOPE_URL, open_in_bim_scope, stop_pointcloud_server
 from .drop_zone import DropZoneWidget
@@ -47,34 +49,80 @@ class FluentComboBox(QComboBox):
 
 
 class ConversionWorker(QThread):
-    """Background worker thread executing ConversionTask without blocking UI."""
+    """Background worker thread executing one or more ConversionTasks without blocking UI."""
 
     progress_updated = pyqtSignal(int, str)
     log_emitted = pyqtSignal(str)
+    batch_item_started = pyqtSignal(int, int, str)
     finished_result = pyqtSignal(dict)
 
-    def __init__(self, task: ConversionTask):
+    def __init__(self, task: ConversionTask | list[ConversionTask]):
         super().__init__()
-        self.task = task
+        self.tasks: list[ConversionTask] = task if isinstance(task, list) else [task]
+        self.task: ConversionTask = self.tasks[0]
+        self._active_task: ConversionTask | None = None
+        self._cancelled = False
 
     def run(self):
-        try:
-            result = self.task.run(
-                on_progress=lambda pct, msg: self.progress_updated.emit(pct, msg),
-                on_log=lambda line: self.log_emitted.emit(line),
-            )
-        except Exception as e:
-            result = {
-                "success": False,
-                "output_dir": self.task.output_dir,
-                "metadata_path": None,
-                "elapsed_seconds": 0.0,
-                "error": str(e),
-            }
-        self.finished_result.emit(result)
+        total = len(self.tasks)
+        total_elapsed = 0.0
+        last_result: dict | None = None
+
+        for idx, t in enumerate(self.tasks, 1):
+            if self._cancelled:
+                self.finished_result.emit({
+                    "success": False,
+                    "output_format": getattr(t, "output_format", "copc"),
+                    "output_dir": (last_result or {}).get("output_dir") or t.output_dir,
+                    "copc_path": (last_result or {}).get("copc_path"),
+                    "metadata_path": None,
+                    "preview_target": None,
+                    "elapsed_seconds": total_elapsed,
+                    "error": "Conversion was cancelled by user.",
+                })
+                return
+
+            self._active_task = t
+            display_out = getattr(t, "copc_output_path", None) if getattr(t, "output_format", "copc") == "copc" else t.output_dir
+            self.batch_item_started.emit(idx, total, str(display_out or t.output_dir))
+            try:
+                result = t.run(
+                    on_progress=lambda pct, msg, i=idx: self.progress_updated.emit(
+                        int(((i - 1) * 100 + pct) / total), msg
+                    ),
+                    on_log=lambda line: self.log_emitted.emit(line),
+                )
+            except Exception as e:
+                result = {
+                    "success": False,
+                    "output_format": getattr(t, "output_format", "copc"),
+                    "output_dir": t.output_dir,
+                    "copc_path": getattr(t, "copc_output_path", None),
+                    "metadata_path": None,
+                    "preview_target": None,
+                    "elapsed_seconds": 0.0,
+                    "error": str(e),
+                }
+
+            total_elapsed += float(result.get("elapsed_seconds", 0.0))
+            if not result.get("success"):
+                result["elapsed_seconds"] = total_elapsed
+                self.finished_result.emit(result)
+                return
+
+            last_result = result
+
+        final_res = dict(last_result or {})
+        final_res["success"] = True
+        final_res["elapsed_seconds"] = total_elapsed
+        final_res["error"] = None
+        self.finished_result.emit(final_res)
 
     def cancel(self):
-        self.task.cancel()
+        self._cancelled = True
+        active = self._active_task or self.task
+        if active:
+            active.cancel()
 
 
 class MainWindow(QMainWindow):
@@ -84,9 +132,14 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.worker: ConversionWorker | None = None
         self.current_output_dir: Path | None = None
+        self.current_copc_path: Path | None = None
+        self.current_preview_target: Path | None = None
+        self.current_output_format: str = "copc"
         self._status_state: str = "idle"
         self._last_elapsed: float = 0.0
         self._last_progress: int = 0
+        self._batch_index: int = 1
+        self._batch_total: int = 1
         self._cancel_requested: bool = False
 
         # Resolve app icon
@@ -99,8 +152,8 @@ class MainWindow(QMainWindow):
         if self._icon_path.exists():
             self.setWindowIcon(QIcon(str(self._icon_path)))
 
-        self.resize(740, 720)
-        self.setMinimumSize(650, 680)
+        self.resize(740, 810)
+        self.setMinimumSize(650, 770)
 
         self._init_ui()
         self.retheme_ui()
@@ -180,6 +233,49 @@ class MainWindow(QMainWindow):
         self.label_options_title.setObjectName("sectionTitle")
         options_outer.addWidget(self.label_options_title)
 
+        # Output Format Fluent 2 Segmented Control (default: COPC)
+        format_row = QHBoxLayout()
+        format_row.setSpacing(10)
+        self.label_output_format = QLabel()
+        self.label_output_format.setObjectName("fieldLabel")
+        format_row.addWidget(self.label_output_format)
+
+        self.format_segment = QFrame()
+        self.format_segment.setObjectName("formatSegment")
+        seg_layout = QHBoxLayout(self.format_segment)
+        seg_layout.setContentsMargins(3, 3, 3, 3)
+        seg_layout.setSpacing(3)
+
+        self.format_group = QButtonGroup(self)
+        self.format_group.setExclusive(True)
+
+        self.btn_fmt_copc = QPushButton()
+        self.btn_fmt_copc.setObjectName("btnFmtCopc")
+        self.btn_fmt_copc.setProperty("segment", True)
+        self.btn_fmt_copc.setCheckable(True)
+        self.btn_fmt_copc.setChecked(True)
+        self.btn_fmt_copc.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.btn_fmt_potree = QPushButton()
+        self.btn_fmt_potree.setObjectName("btnFmtPotree")
+        self.btn_fmt_potree.setProperty("segment", True)
+        self.btn_fmt_potree.setCheckable(True)
+        self.btn_fmt_potree.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.btn_fmt_both = QPushButton()
+        self.btn_fmt_both.setObjectName("btnFmtBoth")
+        self.btn_fmt_both.setProperty("segment", True)
+        self.btn_fmt_both.setCheckable(True)
+        self.btn_fmt_both.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        for btn in (self.btn_fmt_copc, self.btn_fmt_potree, self.btn_fmt_both):
+            self.format_group.addButton(btn)
+            seg_layout.addWidget(btn)
+        self.format_group.buttonClicked.connect(lambda _b: self._sync_format_option_states())
+
+        format_row.addWidget(self.format_segment, stretch=1)
+        options_outer.addLayout(format_row)
+
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(6)
@@ -197,13 +293,32 @@ class MainWindow(QMainWindow):
         self.combo_encoding.addItem("UNCOMPRESSED", "UNCOMPRESSED")
         self.combo_encoding.addItem("BROTLI", "BROTLI")
 
+        self.label_attributes = QLabel()
+        self.label_attributes.setObjectName("fieldLabel")
+        self.combo_attributes = FluentComboBox()
+        self.combo_attributes.addItem("All", "all")
+        self.combo_attributes.addItem("RGB", "rgb")
+        self.combo_attributes.addItem("RGB + Intensity", "rgb_intensity")
+        self.combo_attributes.addItem("Classification", "classification")
+
+        self.label_multi_mode = QLabel()
+        self.label_multi_mode.setObjectName("fieldLabel")
+        self.combo_multi_mode = FluentComboBox()
+        self.combo_multi_mode.addItem("Merge", "merge")
+        self.combo_multi_mode.addItem("Separate", "separate")
+
         grid.addWidget(self.label_method, 0, 0)
         grid.addWidget(self.label_encoding, 0, 1)
         grid.addWidget(self.combo_method, 1, 0)
         grid.addWidget(self.combo_encoding, 1, 1)
+        grid.addWidget(self.label_attributes, 2, 0)
+        grid.addWidget(self.label_multi_mode, 2, 1)
+        grid.addWidget(self.combo_attributes, 3, 0)
+        grid.addWidget(self.combo_multi_mode, 3, 1)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         options_outer.addLayout(grid)
+        self._sync_format_option_states()
         main_layout.addWidget(self.options_group)
 
         # 4. Status, Progress & Completion Actions Card
@@ -334,7 +449,8 @@ class MainWindow(QMainWindow):
         if self._status_state == "idle":
             self.label_status.setText(i18n.t("status_idle"))
         elif self._status_state == "converting":
-            self.label_status.setText(i18n.t("status_converting"))
+            prefix = f"[{self._batch_index}/{self._batch_total}] " if self._batch_total > 1 else ""
+            self.label_status.setText(f"{prefix}{i18n.t('status_converting')}")
         elif self._status_state == "completed":
             self.label_status.setText(f"{i18n.t('status_completed')} ({self._last_elapsed:.1f}s)")
         elif self._status_state == "cancelled":
@@ -342,8 +458,37 @@ class MainWindow(QMainWindow):
         else:
             self.label_status.setText(i18n.t("status_failed"))
 
+    def _selected_format(self) -> str:
+        if self.btn_fmt_potree.isChecked():
+            return "potree"
+        if self.btn_fmt_both.isChecked():
+            return "both"
+        return "copc"
+
+    def _sync_format_option_states(self) -> None:
+        is_copc_only = (self._selected_format() == "copc")
+        potree_enabled = not is_copc_only
+        self.combo_encoding.setEnabled(potree_enabled)
+        self.combo_attributes.setEnabled(potree_enabled)
+        self.label_encoding.setEnabled(potree_enabled)
+        self.label_attributes.setEnabled(potree_enabled)
+        tip = i18n.t("copc_option_na_tip") if is_copc_only else ""
+        self.combo_encoding.setToolTip(tip)
+        self.combo_attributes.setToolTip(tip)
+
     def _render_output_dir(self) -> None:
-        if self.current_output_dir:
+        if self.current_output_format == "both" and self.current_copc_path and self.current_output_dir:
+            summary = f"{self.current_copc_path.name}  +  {self.current_output_dir.name}/"
+            full = f"COPC: {self.current_copc_path}\nPotree: {self.current_output_dir}"
+            self.label_output_dir.setText(f"{i18n.t('output_both_label')} {summary}")
+            self.label_output_dir.setToolTip(full)
+            self.label_output_dir.setVisible(True)
+        elif self.current_output_format == "copc" and self.current_copc_path:
+            full = str(self.current_copc_path)
+            self.label_output_dir.setText(f"{i18n.t('output_dir_label')} {full}")
+            self.label_output_dir.setToolTip(full)
+            self.label_output_dir.setVisible(True)
+        elif self.current_output_dir:
             full = str(self.current_output_dir)
             self.label_output_dir.setText(f"{i18n.t('output_dir_label')} {full}")
             self.label_output_dir.setToolTip(full)
@@ -397,27 +542,40 @@ class MainWindow(QMainWindow):
         self.btn_theme.setAccessibleName(i18n.t(theme_label_key))
 
         self.label_options_title.setText(i18n.t("options_group"))
+        self.label_output_format.setText(i18n.t("output_format_label"))
+        self.btn_fmt_copc.setText(i18n.t("format_copc"))
+        self.btn_fmt_potree.setText(i18n.t("format_potree"))
+        self.btn_fmt_both.setText(i18n.t("format_both"))
         self.label_method.setText(i18n.t("sampling_method"))
         self.label_encoding.setText(i18n.t("encoding"))
+        self.label_attributes.setText(i18n.t("attributes_label"))
+        self.label_multi_mode.setText(i18n.t("multi_file_label"))
+        self._sync_format_option_states()
 
         self.combo_method.setItemText(0, i18n.t("method_poisson"))
         self.combo_method.setItemText(1, i18n.t("method_poisson_average"))
         self.combo_method.setItemText(2, i18n.t("method_random"))
         self.combo_encoding.setItemText(0, i18n.t("encoding_uncompressed"))
         self.combo_encoding.setItemText(1, i18n.t("encoding_brotli"))
+        self.combo_attributes.setItemText(0, i18n.t("attr_all"))
+        self.combo_attributes.setItemText(1, i18n.t("attr_rgb"))
+        self.combo_attributes.setItemText(2, i18n.t("attr_rgb_intensity"))
+        self.combo_attributes.setItemText(3, i18n.t("attr_classification"))
+        self.combo_multi_mode.setItemText(0, i18n.t("multi_merge"))
+        self.combo_multi_mode.setItemText(1, i18n.t("multi_separate"))
 
         self.btn_cancel.setText(i18n.t("btn_cancel"))
         self.btn_open_folder.setText(i18n.t("btn_open_folder"))
         self.btn_bim_scope.setText(i18n.t("btn_view_bim_scope"))
         self.label_log.setText(i18n.t("log_title"))
-        self.label_engine_hint.setText(i18n.t("potree_engine_ready"))
+        self.label_engine_hint.setText(format_hardware_badge(i18n.current_lang))
         self.btn_clear_log.setText(i18n.t("btn_clear_log"))
 
         self._render_status_text()
         self._render_output_dir()
 
     def start_conversion(self, file_paths: list[str]):
-        """Triggered immediately when files are dropped or selected."""
+        """Triggered immediately when files or folders are dropped or selected."""
         if not file_paths:
             return
 
@@ -429,28 +587,57 @@ class MainWindow(QMainWindow):
             )
             return
 
-        if len(file_paths) > 1:
-            self.log_console.appendPlainText(f"[Info] {i18n.t('warn_multi_file')}")
+        raw_paths = [Path(p) for p in file_paths]
+        collected = collect_pointcloud_files(raw_paths)
+        if not collected:
+            self.drop_zone._set_error(True)
+            return
 
-        file_path = file_paths[0]
+        source_root = raw_paths[0] if (len(raw_paths) == 1 and raw_paths[0].is_dir()) else None
+        output_format = self._selected_format()
         method = self.combo_method.currentData() or "poisson"
         encoding = self.combo_encoding.currentData() or "UNCOMPRESSED"
+        attr_key = self.combo_attributes.currentData() or "all"
+        attributes = ATTRIBUTE_PRESETS.get(attr_key)
+        multi_mode = self.combo_multi_mode.currentData() or "merge"
 
         try:
-            task = ConversionTask(
-                input_file=file_path,
-                method=method,
-                encoding=encoding,
-            )
+            if multi_mode == "separate" and len(collected) > 1:
+                tasks = [
+                    ConversionTask(
+                        input_file=f,
+                        output_format=output_format,
+                        method=method,
+                        encoding=encoding,
+                        attributes=attributes,
+                    )
+                    for f in collected
+                ]
+            else:
+                tasks = [
+                    ConversionTask(
+                        input_file=collected,
+                        output_format=output_format,
+                        method=method,
+                        encoding=encoding,
+                        attributes=attributes,
+                        source_root=source_root,
+                    )
+                ]
         except Exception as e:
-            logger.exception("Failed to initialize conversion task for %s", file_path)
+            logger.exception("Failed to initialize conversion task for %s", file_paths)
             self._set_status_state("failed")
             self.log_console.appendPlainText(f"[ERROR] {e}")
             QMessageBox.warning(self, i18n.t("err_title"), str(e))
             return
 
         self._cancel_requested = False
-        self.current_output_dir = task.output_dir
+        self._batch_index = 1
+        self._batch_total = len(tasks)
+        self.current_output_format = output_format
+        self.current_output_dir = tasks[0].output_dir
+        self.current_copc_path = tasks[0].copc_output_path
+        self.current_preview_target = None
         self._render_output_dir()
 
         self._last_progress = 0
@@ -465,13 +652,29 @@ class MainWindow(QMainWindow):
         self.btn_open_folder.setVisible(False)
         self.btn_bim_scope.setVisible(False)
 
-        self.log_console.appendPlainText(f"\n--- New Task: {file_path} ---")
+        mode_tag = "separate queue" if len(tasks) > 1 else ("merged" if len(collected) > 1 else "single")
+        self.log_console.appendPlainText(
+            f"\n--- New Task ({output_format.upper()}, {len(collected)} file(s), {mode_tag}): {collected[0]} ---"
+        )
 
-        self.worker = ConversionWorker(task)
+        self.worker = ConversionWorker(tasks)
+        self.worker.batch_item_started.connect(self._on_batch_item_started)
         self.worker.progress_updated.connect(self._on_worker_progress)
         self.worker.log_emitted.connect(self._on_worker_log)
         self.worker.finished_result.connect(self._on_worker_finished)
         self.worker.start()
+
+    def _on_batch_item_started(self, idx: int, total: int, output_dir: str):
+        self._batch_index = idx
+        self._batch_total = total
+        p = Path(output_dir)
+        if self.current_output_format == "copc" and p.name.lower().endswith(".laz"):
+            self.current_copc_path = p
+            self.current_output_dir = p.parent
+        else:
+            self.current_output_dir = p
+        self._render_output_dir()
+        self._render_status_text()
 
     def _on_worker_progress(self, percent: int, message: str):
         clamped = max(0, min(100, percent))
@@ -495,6 +698,22 @@ class MainWindow(QMainWindow):
             self._last_progress = 100
             self.progress_bar.setValue(100)
             self.label_percent.setText("100%")
+            self.current_output_format = result.get("output_format") or self.current_output_format
+            if result.get("output_dir"):
+                self.current_output_dir = Path(result["output_dir"])
+            if result.get("copc_path"):
+                self.current_copc_path = Path(result["copc_path"])
+                info = result.get("copc_info") or {}
+                size_mb = info.get("file_size", 0) / (1024 * 1024)
+                ratio = info.get("ratio_pct")
+                ratio_str = f", {ratio:.1f}% of input" if ratio is not None else ""
+                self.log_console.appendPlainText(
+                    f"[COPC] Saved: {self.current_copc_path} ({size_mb:.2f} MiB{ratio_str})"
+                )
+            self.current_preview_target = (
+                Path(result["preview_target"]) if result.get("preview_target") else self.current_output_dir
+            )
+            self._render_output_dir()
             self._set_status_state("completed", elapsed=float(result.get("elapsed_seconds", 0.0)))
             self.btn_open_folder.setVisible(True)
             self.btn_bim_scope.setVisible(True)
@@ -521,12 +740,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, i18n.t("err_title"), str(e))
 
     def _open_in_bim_scope(self):
-        if self.current_output_dir and self.current_output_dir.is_dir():
+        target = self.current_preview_target or self.current_output_dir
+        if target and target.exists():
             try:
-                url = open_in_bim_scope(self.current_output_dir)
+                url = open_in_bim_scope(target)
                 self.log_console.appendPlainText(f"[BIM-Scope] Opened: {url}")
             except Exception as e:
-                logger.exception("Failed to open BIM-Scope for %s", self.current_output_dir)
+                logger.exception("Failed to open BIM-Scope for %s", target)
                 self.log_console.appendPlainText(f"[ERROR] Failed to open BIM-Scope: {e}")
                 QMessageBox.warning(self, i18n.t("err_title"), str(e))
 

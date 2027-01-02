@@ -131,12 +131,21 @@ def build_package():
 
     DELIVERABLES_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Ensure PotreeConverter is ready
-    print("\n[Step 1/5] Checking PotreeConverter binary...")
+    # 1. Ensure PotreeConverter and native CUDA/COPC engine are ready
+    print("\n[Step 1/5] Checking PotreeConverter & native CUDA/COPC binaries...")
     from src.core.downloader import ensure_potree_converter
     converter_exe = ensure_potree_converter()
     ensure_vc_runtimes_in_dir(converter_exe.parent)
     print(f"  ✓ PotreeConverter ready at: {converter_exe}")
+
+    cuda_bin_src = PROJECT_ROOT / "bin" / "Las2WebCudaConverter"
+    cuda_exe = cuda_bin_src / "Las2WebCudaConverter.exe"
+    if not cuda_exe.is_file():
+        raise FileNotFoundError(
+            f"Required native COPC/CUDA engine missing at: {cuda_exe}. "
+            "Build native/cuda_potree before packaging v2.0.0."
+        )
+    print(f"  ✓ Native CUDA/COPC engine ready at: {cuda_exe}")
 
     # 2. Setup isolated build environment in %TEMP%
     temp_build_root = Path(tempfile.mkdtemp(prefix="las2web_build_"))
@@ -155,6 +164,12 @@ def build_package():
             PROJECT_ROOT / "bin" / "PotreeConverter",
             staging_src / "bin" / "PotreeConverter",
         )
+        shutil.copytree(
+            str(cuda_bin_src),
+            str(staging_src / "bin" / "Las2WebCudaConverter"),
+            dirs_exist_ok=True,
+        )
+        print("  ✓ Native CUDA/COPC converter binary staged.")
         shutil.copy2(str(PROJECT_ROOT / "main.py"), str(staging_src / "main.py"))
         shutil.copy2(str(PROJECT_ROOT / "cli.py"), str(staging_src / "cli.py"))
 
@@ -177,14 +192,19 @@ def build_package():
             "--windowed",
             "--name=Las2Web",
             "--hidden-import=cli",
+            "--exclude-module=torch",
+            "--exclude-module=numpy",
+            "--exclude-module=scipy",
             f"--icon={staging_src / 'assets' / 'las2web.ico'}",
             f"--distpath={dist_path}",
             f"--workpath={work_path}",
             f"--specpath={spec_path}",
             f"--add-data={converter_data}",
             f"--add-data={assets_data}",
-            str(staging_src / "main.py"),
         ]
+        cuda_data = f"{staging_src / 'bin' / 'Las2WebCudaConverter'}{os.pathsep}bin/Las2WebCudaConverter"
+        cmd.append(f"--add-data={cuda_data}")
+        cmd.append(str(staging_src / "main.py"))
 
         print("  Running PyInstaller command...")
         res = subprocess.run(
@@ -212,6 +232,10 @@ def build_package():
             src_legal = PROJECT_ROOT / legal_file
             if src_legal.is_file():
                 shutil.copy2(str(src_legal), str(built_app_dir / legal_file))
+        lazperf_lic = PROJECT_ROOT / "native" / "cuda_potree" / "licenses" / "license_lazperf.txt"
+        if lazperf_lic.is_file():
+            (built_app_dir / "licenses").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(lazperf_lic), str(built_app_dir / "licenses" / "license_lazperf.txt"))
         print("  ✓ Standalone executable compiled successfully with runtimes & licenses bundled.")
 
         # 4. Create and verify ZIP distribution archive

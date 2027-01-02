@@ -162,7 +162,7 @@ def _delete_asset(asset_url: str, headers: dict[str, str]) -> None:
         pass
 
 
-def publish_release(tag: str = "v1.2612290148", repo: str = "wwbim/Las2Web", dry_run: bool = False):
+def publish_release(tag: str = "v2.0.0", repo: str = "wwbim/Las2Web", dry_run: bool = False):
     validate_inputs(tag, repo)
 
     base_dir = Path(__file__).resolve().parent.parent
@@ -209,13 +209,15 @@ def publish_release(tag: str = "v1.2612290148", repo: str = "wwbim/Las2Web", dry
 
     if not rel_data:
         body_text = (
-            "## Las2Web Standalone Point Cloud Converter\n\n"
-            "### Key Highlights\n"
-            "- **Instant Drag-and-Drop**: Drop `.las` or `.laz` point cloud files to convert in place.\n"
-            "- **Potree 2.x Output**: Emits `metadata.json`, `octree.bin`, `hierarchy.bin` for `potree-core` and WebGL.\n"
-            "- **Zero Client Dependency**: Bundles Python, PyQt6, PotreeConverter, and VC++ 2015-2022 runtimes.\n"
-            "- **BIM-Scope Viewer Integration**: Local CORS & HTTP Range server launches BIM-Scope in browser.\n"
-            "- **License**: GNU GPL v3.0 (see `LICENSE` and `THIRD_PARTY_NOTICES.md`).\n\n"
+            "## Las2Web v2.0.0 - Dual-Format Point Cloud Converter (COPC 1.0 + Potree 2.x)\n\n"
+            "### What's New in v2.0.0\n"
+            "- **COPC 1.0 Default Export (`.copc.laz`)**: Generates spec-compliant cloud-native LAS 1.4 Format 6/7/8 `.copc.laz` files with variable LAZ chunks and paged hierarchy EVLRs (verified with BIM-Scope & QGIS).\n"
+            "- **Dual-Format Single-Pass Export (`Both`)**: Read disk once and sort once to output both `.copc.laz` and Potree 2.x (`metadata.json`, `octree.bin`, `hierarchy.bin`).\n"
+            "- **Native C++20 + CUDA Engine (`Las2WebCudaConverter.exe`)**: Dynamically accelerates on any NVIDIA GPU (Ampere / Ada / Hopper / Blackwell RTX PRO) with a bit-exact multi-threaded CPU Morton fallback.\n"
+            "- **16-Thread Parallel `.laz` / `.copc.laz` Input**: Powered by statically linked `laz-perf 3.4.0` (Apache-2.0) with sequential streaming for cloud/virtual drives (Google Drive / OneDrive).\n"
+            "- **Multi-File / Folder Drag-and-Drop**: Merge into a single octree or convert separately as a batch queue, with local NVMe `--chunkdir` isolation and zero-copy non-ASCII path handling.\n"
+            "- **BIM-Scope Integration & Fluent 2 UI**: Built-in CORS / Private Network Access / HTTP `206 Range` server supports both Potree folders and single `.copc.laz` files; Fluent 2 Light/Dark bilingual GUI.\n"
+            "- **Zero Client Dependency & Licensing**: Bundles VC++ 2015-2022 runtimes, `PotreeConverter 2.1.5`, `Las2WebCudaConverter.exe`, and full licenses (GPL-3.0, Apache-2.0, BSD-2-Clause, LGPL-2.1).\n\n"
             f"### SHA-256\n`{sha256_hex}  {ASSET_NAME}`\n"
         )
         payload = json.dumps({
@@ -273,7 +275,7 @@ def publish_release(tag: str = "v1.2612290148", repo: str = "wwbim/Las2Web", dry
 
 def main():
     parser = argparse.ArgumentParser(description="Publish Las2Web portable package to GitHub Releases.")
-    parser.add_argument("tag", nargs="?", default="v1.2612290148", help="Release tag (e.g. v1.2612290148)")
+    parser.add_argument("tag", nargs="?", default="v2.0.0", help="Release tag (e.g. v2.0.0)")
     parser.add_argument("--repo", default="wwbim/Las2Web", help="GitHub repository (owner/name)")
     parser.add_argument("--dry-run", action="store_true", help="Validate inputs and checksum without calling API")
     args = parser.parse_args()

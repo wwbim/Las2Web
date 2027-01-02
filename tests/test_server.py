@@ -61,6 +61,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(hdrs["content-range"], "bytes 10-25/100")
             self.assertEqual(hdrs["content-length"], "16")
             self.assertEqual(hdrs["access-control-allow-origin"], "https://wwbim.github.io")
+            self.assertEqual(hdrs["access-control-allow-private-network"], "true")
             self.assertNotIn("authorization", hdrs.get("access-control-allow-headers", "").lower())
             self.assertEqual(len(body), 16)
             self.assertEqual(body, payload[10:26])
@@ -84,15 +85,44 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(hdrs["content-length"], "0")
             self.assertEqual(body, b"")
 
-            # Disallowed origin gets no ACAO header
+            # Disallowed origin gets no ACAO or PNA header
             st, hdrs, _ = raw_http_get(port, "/metadata.json", {"Origin": "https://evil.example"})
             self.assertEqual(st, 200)
             self.assertNotIn("access-control-allow-origin", hdrs)
+            self.assertNotIn("access-control-allow-private-network", hdrs)
 
             # Directory listing & non-allowlisted files blocked
             self.assertEqual(raw_http_get(port, "/")[0], 403)
             self.assertEqual(raw_http_get(port, "/secret.txt")[0], 404)
             self.assertEqual(raw_http_get(port, "/../secret.txt")[0], 404)
+
+    def test_serve_single_copc_file_with_range_and_isolation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            payload = bytes(range(128))
+            copc = root / "scan.copc.laz"
+            sibling = root / "other.las"
+            copc.write_bytes(payload)
+            sibling.write_bytes(b"SECRET")
+
+            entry_url, port = serve_pointcloud(copc, preferred_port=0)
+            self.assertTrue(entry_url.endswith("/scan.copc.laz"))
+
+            st, hdrs, body = raw_http_get(
+                port,
+                "/scan.copc.laz",
+                {"Origin": "https://wwbim.github.io", "Range": "bytes=16-47"},
+            )
+            self.assertEqual(st, 206)
+            self.assertEqual(hdrs["content-type"], "application/octet-stream")
+            self.assertEqual(hdrs["content-range"], "bytes 16-47/128")
+            self.assertEqual(hdrs["access-control-allow-origin"], "https://wwbim.github.io")
+            self.assertEqual(hdrs["access-control-allow-private-network"], "true")
+            self.assertEqual(body, payload[16:48])
+
+            # Sibling file in the same directory MUST remain blocked (404)
+            self.assertEqual(raw_http_get(port, "/other.las")[0], 404)
+            self.assertEqual(raw_http_get(port, "/")[0], 403)
 
     def test_url_scheme_and_metadata_validation(self):
         with self.assertRaises(ValueError):

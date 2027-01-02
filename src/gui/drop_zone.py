@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..core.converter import SUPPORTED_EXTENSIONS, is_supported_file
+from ..core.converter import SUPPORTED_EXTENSIONS, collect_pointcloud_files, is_supported_file
 from .i18n import i18n
 from .icons import cloud_upload_pixmap
 from .theme import theme
@@ -141,13 +141,22 @@ class DropZoneWidget(QFrame):
             else:
                 self._set_error(True)
 
+    def _has_supported_path(self, path: Path) -> bool:
+        if path.is_file():
+            return path.suffix.lower() in SUPPORTED_EXTENSIONS
+        if path.is_dir():
+            return any(
+                child.is_file() and child.suffix.lower() in SUPPORTED_EXTENSIONS
+                for child in path.rglob("*")
+            )
+        return False
+
     def dragEnterEvent(self, event):
-        """Check if dragged content contains valid point cloud files."""
+        """Check if dragged content contains valid point cloud files or folders."""
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
             has_supported = any(
-                Path(u.toLocalFile()).is_file()
-                and Path(u.toLocalFile()).suffix.lower() in SUPPORTED_EXTENSIONS
+                self._has_supported_path(Path(u.toLocalFile()))
                 for u in urls
                 if u.isLocalFile()
             )
@@ -165,23 +174,18 @@ class DropZoneWidget(QFrame):
         event.accept()
 
     def dropEvent(self, event):
-        """Handle dropped files and forward to conversion queue."""
+        """Handle dropped files or folders and forward to conversion pipeline."""
         self._set_hover(False)
         self.retranslate_ui()
 
         if event.mimeData().hasUrls():
             urls = event.mimeData().urls()
-            paths = []
-            for u in urls:
-                if u.isLocalFile():
-                    p = Path(u.toLocalFile())
-                    if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS:
-                        paths.append(str(p))
-
-            if paths:
+            raw_paths = [Path(u.toLocalFile()) for u in urls if u.isLocalFile()]
+            valid_raw = [str(p) for p in raw_paths if p.exists()]
+            if valid_raw and collect_pointcloud_files(valid_raw):
                 self._set_error(False)
                 event.acceptProposedAction()
-                self.files_dropped.emit(paths)
+                self.files_dropped.emit(valid_raw)
                 return
 
         self._set_error(True)
